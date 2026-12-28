@@ -58,3 +58,10 @@
   - Blocker FE: `auth_coordinator.dart` dan `startup_auth_gate.dart` belum memetakan role `ADMIN` ke `AppRoutes.master` (`MasterShell`).
   - Gap SOW teridentifikasi di `lib/`: substitusi produk (`ADM-11`/`RID-15`), monitoring refund/pembatalan Checker/Master (`ADM-12`), dan konfirmasi sorting/label `FEFO` (`RID-03`).
 - **Catatan ops/hardening:** pertimbangkan mematikan header `x-powered-by: Express` pada Phase B, jalankan tunnel via file token/systemd terpisah bila ingin persisten, serta pastikan record `A` apex/`www` `dayathree.my.id` (`103.214.112.181`) dipulihkan jika landing page masih aktif.
+
+## 5. Runtime Persistence via systemd (29 Des 2026)
+
+- **`dayathree-backend.service`** (`/etc/systemd/system/dayathree-backend.service`): `enabled`, `active (running)` (`dist/src/main.js`, port `3100`, auto-restart).
+- **`cloudflared-dayathree.service`** (`/etc/systemd/system/cloudflared-dayathree.service`): `enabled`, `active (running)` (membaca `TUNNEL_TOKEN` dari `~/.cloudflared/dayathree.env` permission `600`, 4 koneksi QUIC `sin07`/`cgk07`/`cgk02`/`sin23`, tanpa menyentuh `evakuaksi tunnel` maupun `nexusmed-tunnel`).
+- **Verifikasi live:** `https://api.dayathree.my.id/api/v1/health` mengembalikan `HTTP/2 200` (`{"data":{"status":"ok","service":"dayathree-backend"}}`).
+- **Catatan deploy ulang:** setelah perubahan kode & `npm run build`, jalankan `sudo systemctl restart dayathree-backend.service`.
