@@ -309,7 +309,7 @@ model StockTransferAcceptance {
   id              String   @id @default(uuid()) @db.Uuid
   transferItemId  String   @unique @map("transfer_item_id") @db.Uuid
   quantity        Int
-  operationKey    String   @unique @map("operation_key") @db.VarChar(150)
+  operationKey    String   @map("operation_key") @db.VarChar(150)
   stockMovementId String   @unique @map("stock_movement_id") @db.Uuid
   settledById     String   @map("settled_by_id") @db.Uuid
   settledAt       DateTime @default(now()) @map("settled_at")
@@ -321,6 +321,7 @@ model StockTransferAcceptance {
   operation InventoryOperation @relation("TransferAcceptanceOperation", fields: [operationKey], references: [operationKey], onDelete: Restrict)
 
   @@index([settledById])
+  @@index([operationKey])
   @@map("stock_transfer_acceptances")
 }
 
@@ -354,7 +355,7 @@ model InventoryOperation {
   movements          StockMovement[]
   settledResolutions StockTransferResolution[] @relation("ResolutionSettlementOperation")
 
-  transferAcceptance StockTransferAcceptance? @relation("TransferAcceptanceOperation")
+  transferAcceptances StockTransferAcceptance[] @relation("TransferAcceptanceOperation")
 
   @@index([operationType, scopeKey])
   @@index([actorUserId])
