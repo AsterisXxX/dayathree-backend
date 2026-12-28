@@ -452,6 +452,65 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
             prepared.transfer.items.map((item) => ({ itemId: item.id, quantity: item.preparedQuantity })));
         expect(verified.transfer.status).toBe('VERIFIED');
 
+        // SETTLEMENT_AUTHORIZATION_REGRESSION: authorization failures must
+        // leave verified transfer, destination balances and ledger untouched.
+        const settlementGrant = await prisma.inventoryPermissionGrant.findFirstOrThrow({
+            where: {
+                userId: ids.actor!, locationId: ids.pushcartLocation!,
+                action: 'DISCREPANCY_SETTLEMENT',
+            },
+        });
+        const assertUnsettled = async () => {
+            expect((await prisma.stockTransfer.findUniqueOrThrow({
+                where: { id: prepared.transfer.id },
+            })).status).toBe('VERIFIED');
+            expect(await prisma.stockTransferAcceptance.count({
+                where: { operationKey: settlementKey },
+            })).toBe(0);
+            expect(await prisma.stockMovement.count({
+                where: { operationKey: settlementKey },
+            })).toBe(0);
+            expect(await prisma.inventoryOperation.count({
+                where: { operationKey: settlementKey },
+            })).toBe(0);
+            expect(await prisma.stockBalance.count({
+                where: { locationId: ids.pushcartLocation! },
+            })).toBe(0);
+        };
+
+        // Revoking the destination settlement grant blocks stock activation.
+        await prisma.inventoryPermissionGrant.update({
+            where: { id: settlementGrant.id }, data: { revokedAt: new Date() },
+        });
+        try {
+            await expect(service.settle(ids.actor!, prepared.transfer.id, settlementKey))
+                .rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            await assertUnsettled();
+        } finally {
+            await prisma.inventoryPermissionGrant.update({
+                where: { id: settlementGrant.id }, data: { revokedAt: null },
+            });
+        }
+
+        // An inactive actor cannot settle even with a valid grant.
+        await prisma.user.update({
+            where: { id: ids.actor! }, data: { isActive: false },
+        });
+        try {
+            await expect(service.settle(ids.actor!, prepared.transfer.id, settlementKey))
+                .rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            await assertUnsettled();
+        } finally {
+            await prisma.user.update({
+                where: { id: ids.actor! }, data: { isActive: true },
+            });
+        }
+
+        // A different active user without the scoped settlement grant is denied.
+        await expect(service.settle(ids.issuer!, prepared.transfer.id, settlementKey))
+            .rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+        await assertUnsettled();
+
         const settled = await service.settle(ids.actor!, prepared.transfer.id, settlementKey);
         expect(settled.replayed).toBe(false);
         expect(settled.transfer.status).toBe('COMPLETED');
