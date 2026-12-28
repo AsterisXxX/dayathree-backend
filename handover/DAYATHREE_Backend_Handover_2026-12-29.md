@@ -36,3 +36,14 @@
 - **Integrasi frontend + Cloudflare Tunnel:** set `CORS_ORIGINS` di `.env`, bootstrap akun `ADMIN` dev lokal, hidupkan backend di `127.0.0.1:3100`, dan arahkan `cloudflared` (`2026.12.0`, `~/.cloudflared/cert.pem` tersedia).
 - **Phase B:** transfer lifecycle (`prepare → dispatch → receive → verify → settle`), rider custody, orders/QRIS, policy locking role admin & DB-level overlap constraints, CHECK constraints dari `docs/inventory-constraints-draft.sql`, serta QA independen / UAT.
 - **VM terpisah:** masih diparkir sampai MVP frontend nyambung.
+
+## 4. Update Live Public Endpoint & Audit Frontend (29 Des 2026)
+
+- **Admin lokal:** akun dev `admin@dayathree.my.id` (role `ADMIN`) berhasil di-bootstrap via `scripts/bootstrap-dev-admin.js --apply` dan lulus smoke test lokal (`health`, `login`, `me`, `products`, `logout`).
+- **Cloudflare Tunnel (remotely-managed):** tunnel baru `dayathree-tunnel` (`02efaee3-471b-4ad8-b1f4-348331aabd8f`) berjalan di `ImajiwaLab-01` dengan route `api.dayathree.my.id` → `http://127.0.0.1:3100` (DNS record `Type: Tunnel`, Proxied). Tunnel lama (`2d2b868f-...`) sudah dihapus; `evakuaksi tunnel`, `nexusmed-tunnel`, dan `~/.cloudflared/cert.pem` tidak diubah.
+- **Verifikasi publik:** DoH `1.1.1.1` mengembalikan `Status: 0` (`104.21.62.232`, `172.67.139.237`); `curl --resolve api.dayathree.my.id:443:104.21.62.232 https://api.dayathree.my.id/api/v1/health` mengembalikan **`HTTP/2 200`** (`{"data":{"status":"ok","service":"dayathree-backend"}}`).
+- **Keputusan UI & audit `Revaldo-udean/Kopi_kuy` (`a0fc20f`):** arsitektur **hybrid** (operasional SOW `ADM-01–13` tetap di APK Flutter Checker/Master Account; back-office CRUD master/`grants`/`warehouse-assignments` & ledger lebar memakai Swagger UI saat MVP atau Web Admin internal terpisah pasca-MVP).
+  - Kontrak `ApiClient` & `AuthService` kompatibel penuh; tinggal build dengan `--dart-define=DAYATHREE_API_BASE_URL=https://api.dayathree.my.id/api/v1`.
+  - Blocker FE: `auth_coordinator.dart` dan `startup_auth_gate.dart` belum memetakan role `ADMIN` ke `AppRoutes.master` (`MasterShell`).
+  - Gap SOW teridentifikasi di `lib/`: substitusi produk (`ADM-11`/`RID-15`), monitoring refund/pembatalan Checker/Master (`ADM-12`), dan konfirmasi sorting/label `FEFO` (`RID-03`).
+- **Catatan ops/hardening:** pertimbangkan mematikan header `x-powered-by: Express` pada Phase B, jalankan tunnel via file token/systemd terpisah bila ingin persisten, serta pastikan record `A` apex/`www` `dayathree.my.id` (`103.214.112.181`) dipulihkan jika landing page masih aktif.
