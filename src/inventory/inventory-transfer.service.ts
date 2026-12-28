@@ -21,7 +21,7 @@ export class InventoryTransferService {
   private async authorize(
     tx: Prisma.TransactionClient,
     userId: string,
-    action: 'TRANSFER_DISPATCH' | 'TRANSFER_RECEIPT' | 'TRANSFER_VERIFICATION',
+    action: 'TRANSFER_DISPATCH' | 'TRANSFER_RECEIPT' | 'TRANSFER_VERIFICATION' | 'DISCREPANCY_SETTLEMENT',
     locationId: string,
   ) {
     const now = new Date();
@@ -137,6 +137,7 @@ export class InventoryTransferService {
       const warehouse = await tx.warehouse.findFirst({ where: { id: warehouseId, isActive: true }, include: { inventoryLocation: true } });
       const pushcart = await tx.pushcart.findFirst({ where: { id: pushcartId, isActive: true }, include: { inventoryLocation: true } });
       if (!warehouse?.inventoryLocation || !pushcart?.inventoryLocation) throw new Error('INVENTORY_TRANSFER_LOCATION_INVALID');
+      await this.authorize(tx, actorUserId, 'TRANSFER_DISPATCH', warehouse.inventoryLocation.id);
       await tx.inventoryOperation.create({
         data: { operationKey: input.operationKey, operationType: InventoryOperationType.TRANSFER_PREPARATION,
           scopeKey: `warehouse:${warehouseId}`, requestHash: hash, actorUserId },
@@ -245,14 +246,15 @@ export class InventoryTransferService {
   async settle(actorUserId: string, transferId: string, operationKey: string) {
     return this.prisma.$transaction(async (tx) => {
       const transfer = await tx.stockTransfer.findUnique({ where: { id: transferId }, include: { items: true, pushcart: { include: { inventoryLocation: true } } } });
-      if (!transfer) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
-      if (transfer.status !== StockTransferStatus.VERIFIED || !transfer.pushcart.inventoryLocation) throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
-      if (transfer.items.some((item) => item.verifiedQuantity === null || item.verifiedQuantity !== item.dispatchedQuantity)) {
-        throw new Error('INVENTORY_TRANSFER_DISCREPANCY_REQUIRES_RESOLUTION');
-      }
+      if (!transfer || !transfer.pushcart.inventoryLocation) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+      await this.authorize(tx, actorUserId, 'DISCREPANCY_SETTLEMENT', transfer.pushcart.inventoryLocation.id);
       const op = await this.operation(tx, operationKey, InventoryOperationType.TRANSFER_ACCEPTANCE, `transfer:${transferId}`,
         { transferId, items: transfer.items.map((i) => [i.id, i.verifiedQuantity]) }, actorUserId);
       if (op.replayed) return { transfer, replayed: true };
+      if (transfer.status !== StockTransferStatus.VERIFIED) throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+      if (transfer.items.some((item) => item.verifiedQuantity === null || item.verifiedQuantity !== item.dispatchedQuantity)) {
+        throw new Error('INVENTORY_TRANSFER_DISCREPANCY_REQUIRES_RESOLUTION');
+      }
       for (let i = 0; i < transfer.items.length; i++) {
         const item = transfer.items[i];
         const quantity = item.verifiedQuantity ?? 0;
