@@ -38,7 +38,7 @@ export class PrepareTransferDto {
 export class TransferDispatchDto {
   @IsString()
   @IsNotEmpty()
-  @MaxLength(139)
+  @MaxLength(138)
   operationKey!: string;
 }
 
