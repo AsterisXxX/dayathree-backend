@@ -96,6 +96,21 @@ export class InventoryGrantProvisioningService {
               throw new Error('INVENTORY_GRANT_SCOPE_DENIED');
             }
 
+            // Lock active warehouse to coordinate with future deactivation.
+            const lockedWarehouses = await tx.$queryRaw<
+              Array<{ id: string }>
+            >`
+              SELECT "id"
+              FROM "warehouses"
+              WHERE "id" = ${location.warehouseId}::uuid
+                AND "is_active" = TRUE
+              FOR SHARE
+            `;
+
+            if (lockedWarehouses.length !== 1) {
+              throw new Error('INVENTORY_GRANT_SCOPE_DENIED');
+            }
+
             // Half-open interval overlap:
             // existing.start < new.end AND
             // existing.end > new.start.

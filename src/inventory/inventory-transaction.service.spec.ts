@@ -48,6 +48,7 @@ describe('BE004 InventoryTransactionService Validation', () => {
       $queryRaw: jest
         .fn()
         .mockResolvedValueOnce([{ id: actorUserId.toLowerCase() }])
+        .mockResolvedValueOnce([{ id: warehouseId }])
         .mockResolvedValueOnce([{ id: grantId }])
         .mockResolvedValueOnce([{ id: assignmentId }]),
       inventoryOperation: {

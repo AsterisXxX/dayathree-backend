@@ -1,0 +1,38 @@
+# DAYATHREE — Backend MVP Checkpoint & Handover
+
+**Tanggal:** 29 Desember 2026 (WIB)  
+**Branch:** `feat/be004-inventory-foundation`  
+**Base sebelum commit MVP:** `4c255bb` (handover 28 Des) / `92a8ca1` (BE004 internals + P0 fixes)  
+**Lingkup:** penutupan P1 warehouse lock, HTTP API MVP v1 (`/api/v1/inventory/*`), migrasi resmi dev lokal `dayathree`, bootstrap admin opt-in, persiapan `cloudflared` + CORS.
+
+## 1. Perubahan utama pada checkpoint ini
+
+- **P1 Warehouse Lock (`FOR SHARE`):** disamakan di `inventory-grant-provisioning.service.ts` dan `inventory-adjustment-authorization.ts` (sebelumnya baru `inventory-assignment-provisioning.service.ts`). Urutan lock di adjustment auth: `users` → `warehouses` → `inventory_permission_grants` → `warehouse_staff_assignments`.
+- **HTTP Layer MVP (`src/inventory/`):** `InventoryModule` didaftarkan ke `AppModule`, dilindungi `SessionGuard` (Bearer token) dan `InventoryAdminGuard` (validasi role `ADMIN` real-time ke DB via `assertInventoryAdministrator`).
+  - Master data: `GET/POST /products`, `GET/POST /warehouses`, `GET/POST /pushcarts`, `GET /locations`, `GET/POST /batches`
+  - Stok & ledger: `GET/POST /balances` (POST admin-only init 0/0), `GET /movements`, `POST /adjustments`
+  - Admin authz: `GET/POST /grants`, `POST /grants/:id/revoke`, `GET/POST /warehouse-assignments`, `POST /warehouse-assignments/:id/revoke`
+- **CORS & reverse proxy (`src/main.ts`, `src/app.module.ts`):** `trust proxy` diset `'loopback'`, CORS membaca `CORS_ORIGINS` (comma-separated, default kosong/`false`).
+- **Migrasi resmi Prisma:** `prisma/migrations/20261229_add_inventory_foundation/migration.sql` (6 enum, 15 tabel, semua FK `ON DELETE RESTRICT`, zero destructive DDL). Sudah diuji di DB disposable `dayathree_mig_check` dan di-deploy ke DB dev lokal `dayathree` (**20 tabel**, owner `dayathree_app`, zero drift).
+- **Bootstrap admin lokal:** `scripts/bootstrap-dev-admin.js` (opt-in dev lokal; menolak `NODE_ENV=production` dan DB selain `127.0.0.1`/`localhost` `/dayathree`; input password via TTY). Script BE003 `provision-roles.js` & `provision-staff.js` tidak diubah.
+- **Audit error mapping:** dari 32 kode error di `src/inventory/`, 2 kode sengaja dibiarkan unmapped (HTTP `500`) karena invariant integritas internal: `ACCEPTANCE_MOVEMENT_MISMATCH` dan `INVENTORY_REPLAY_RESULT_INVALID`.
+
+## 2. Bukti pengujian (29 Des 2026)
+
+| Pemeriksaan | Target DB | Hasil |
+|---|---|---|
+| `npx tsc --noEmit --incremental false` | — | **PASS** |
+| `npm run build` (`nest build`) | — | **PASS** |
+| `npm test -- --runInBand` | Unit mock | **15/15 suite, 109/109 test PASS** (`2.664 s`) |
+| Inventory E2E (3 suite) | `dayathree_be004_test` | **3/3 suite, 19/19 test PASS** (`2.461 s`) |
+| BE003 E2E (7 suite) | `dayathree` | **7/7 suite, 12/12 test PASS** (`3.814 s`) |
+| `test/prisma.e2e-spec.ts` pascamigrasi | `dayathree` | **1/1 PASS** (`0.724 s`) |
+| `test/inventory-http.e2e-spec.ts` | `dayathree_be004_test` | **1/1 suite, 2/2 test PASS** (`1.57 s`, fixture CLEANED) |
+| `prisma migrate diff --exit-code` | `dayathree_mig_check` & `dayathree` | **No difference detected** |
+
+## 3. Temuan penting & pekerjaan lanjutan (Phase B / pra-prod)
+
+- **BUG urutan migrasi historis BE003 (wajib beres sebelum fresh deploy staging/prod):** di `prisma/migrations/`, `20261103_add_staff_sessions` secara alfabet jalan sebelum `20261103_init_auth_foundation` (padahal dieksekusi di `dayathree` `04:36` vs `04:08`), sehingga `prisma migrate deploy` di DB kosong gagal `42P01 relation "users" does not exist`. Jangan asal rename pada DB yang sudah punya riwayat `_prisma_migrations`.
+- **Integrasi frontend + Cloudflare Tunnel:** set `CORS_ORIGINS` di `.env`, bootstrap akun `ADMIN` dev lokal, hidupkan backend di `127.0.0.1:3100`, dan arahkan `cloudflared` (`2026.12.0`, `~/.cloudflared/cert.pem` tersedia).
+- **Phase B:** transfer lifecycle (`prepare → dispatch → receive → verify → settle`), rider custody, orders/QRIS, policy locking role admin & DB-level overlap constraints, CHECK constraints dari `docs/inventory-constraints-draft.sql`, serta QA independen / UAT.
+- **VM terpisah:** masih diparkir sampai MVP frontend nyambung.

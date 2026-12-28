@@ -21,7 +21,8 @@ describe('BE004 Internal Grant Provisioning', () => {
   function makeService() {
     const rawQuery = jest.fn()
       .mockResolvedValueOnce([{ id: issuerUserId }])
-      .mockResolvedValueOnce([{ id: subjectUserId }]);
+      .mockResolvedValueOnce([{ id: subjectUserId }])
+      .mockResolvedValueOnce([{ id: 'test-warehouse' }]);
 
     const locationFind = jest.fn().mockResolvedValue({
       warehouseId: 'test-warehouse',
@@ -160,14 +161,17 @@ describe('BE004 Internal Grant Provisioning', () => {
       }),
     );
 
-    expect(rawQuery).toHaveBeenCalledTimes(2);
+    expect(rawQuery).toHaveBeenCalledTimes(3);
 
     const issuerSQL = rawQuery.mock.calls[0][0].join(' ');
     const subjectSQL = rawQuery.mock.calls[1][0].join(' ');
+    const warehouseSQL = rawQuery.mock.calls[2][0].join(' ');
 
     expect(issuerSQL).toMatch(/FOR\s+SHARE\s+OF\s+u,\s*ur/i);
     expect(subjectSQL).toMatch(/FROM\s+"users"/i);
     expect(subjectSQL).toMatch(/FOR\s+UPDATE/i);
+    expect(warehouseSQL).toMatch(/FROM\s+"warehouses"/i);
+    expect(warehouseSQL).toMatch(/FOR\s+SHARE/i);
 
     expect(overlapFind).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -191,7 +195,7 @@ describe('BE004 Internal Grant Provisioning', () => {
     });
 
     expect(
-      rawQuery.mock.invocationCallOrder[1],
+      rawQuery.mock.invocationCallOrder[2],
     ).toBeLessThan(
       overlapFind.mock.invocationCallOrder[0],
     );

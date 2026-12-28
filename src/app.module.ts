@@ -1,9 +1,10 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import * as Joi from 'joi';
-import { AuthModule } from './auth/auth.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { AuthModule } from './auth/auth.module';
+import { InventoryModule } from './inventory/inventory.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -16,10 +17,12 @@ import { PrismaModule } from './prisma/prisma.module';
           .valid('development', 'test', 'production')
           .default('development'),
         PORT: Joi.number().port().default(3100),
+        CORS_ORIGINS: Joi.string().allow('').default(''),
       }).unknown(true),
     }),
     PrismaModule,
     AuthModule,
+    InventoryModule,
   ],
   controllers: [AppController],
   providers: [AppService],

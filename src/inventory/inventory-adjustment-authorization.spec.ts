@@ -224,9 +224,10 @@ describe('BE004 Warehouse Adjustment Authorization', () => {
 
     // Expected order:
     // 1. Target user's coordination row.
-    // 2. Eligible permission-grant row.
-    // 3. Eligible warehouse-assignment row.
-    expect(statements).toHaveLength(3);
+    // 2. Active warehouse coordination row.
+    // 3. Eligible permission-grant row.
+    // 4. Eligible warehouse-assignment row.
+    expect(statements).toHaveLength(4);
 
     expect(statements[0]).toMatch(
       /FROM\s+"users"/i,
@@ -236,16 +237,23 @@ describe('BE004 Warehouse Adjustment Authorization', () => {
     );
 
     expect(statements[1]).toMatch(
-      /FROM\s+"inventory_permission_grants"/i,
+      /FROM\s+"warehouses"/i,
     );
     expect(statements[1]).toMatch(
       /FOR\s+SHARE/i,
     );
 
     expect(statements[2]).toMatch(
-      /FROM\s+"warehouse_staff_assignments"/i,
+      /FROM\s+"inventory_permission_grants"/i,
     );
     expect(statements[2]).toMatch(
+      /FOR\s+SHARE/i,
+    );
+
+    expect(statements[3]).toMatch(
+      /FROM\s+"warehouse_staff_assignments"/i,
+    );
+    expect(statements[3]).toMatch(
       /FOR\s+SHARE/i,
     );
 

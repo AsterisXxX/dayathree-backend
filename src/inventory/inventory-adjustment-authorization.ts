@@ -67,6 +67,22 @@ export async function assertStockAdjustmentAuthorized(
     throw new Error('INVENTORY_SCOPE_NOT_AUTHORIZED');
   }
 
+  // Coordinate with future warehouse deactivation using the same
+  // lock order: actor user -> warehouse -> grant -> assignment.
+  const lockedWarehouses = await tx.$queryRaw<
+    Array<{ id: string }>
+  >`
+    SELECT "id"
+    FROM "warehouses"
+    WHERE "id" = ${location.warehouseId}::uuid
+      AND "is_active" = TRUE
+    FOR SHARE
+  `;
+
+  if (lockedWarehouses.length !== 1) {
+    throw new Error('INVENTORY_SCOPE_NOT_AUTHORIZED');
+  }
+
   const grants = await tx.inventoryPermissionGrant.findMany({
     where: {
       userId: actorUserId,
