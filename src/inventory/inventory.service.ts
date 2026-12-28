@@ -60,6 +60,61 @@ export class InventoryService {
     throw new Error('INVENTORY_RETRY_EXHAUSTED');
   }
 
+  async myAssignments(userId: string) {
+    const now = new Date();
+    const [riderAssignments, warehouseAssignments] = await Promise.all([
+      this.prisma.riderPushcartAssignment.findMany({
+        where: {
+          riderUserId: userId,
+          revokedAt: null,
+          startsAt: { lte: now },
+          OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+          rider: { isActive: true },
+          pushcart: { isActive: true },
+        },
+        select: {
+          id: true,
+          startsAt: true,
+          endsAt: true,
+          pushcart: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              inventoryLocation: { select: { id: true } },
+            },
+          },
+        },
+        orderBy: [{ startsAt: 'desc' }, { id: 'asc' }],
+      }),
+      this.prisma.warehouseStaffAssignment.findMany({
+        where: {
+          userId,
+          revokedAt: null,
+          startsAt: { lte: now },
+          OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+          user: { isActive: true },
+          warehouse: { isActive: true },
+        },
+        select: {
+          id: true,
+          startsAt: true,
+          endsAt: true,
+          warehouse: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              inventoryLocation: { select: { id: true } },
+            },
+          },
+        },
+        orderBy: [{ startsAt: 'desc' }, { id: 'asc' }],
+      }),
+    ]);
+    return { riderAssignments, warehouseAssignments };
+  }
+
   listProducts() {
     return this.prisma.product.findMany({ orderBy: { sku: 'asc' } });
   }
@@ -215,7 +270,9 @@ export class InventoryService {
   listGrants() {
     return this.prisma.inventoryPermissionGrant.findMany({
       include: {
-        user: { select: { id: true, fullName: true, email: true, isActive: true } },
+        user: {
+          select: { id: true, fullName: true, email: true, isActive: true },
+        },
         grantedBy: { select: { id: true, fullName: true, email: true } },
         location: { include: { warehouse: true, pushcart: true } },
       },
@@ -276,7 +333,9 @@ export class InventoryService {
   listWarehouseAssignments() {
     return this.prisma.warehouseStaffAssignment.findMany({
       include: {
-        user: { select: { id: true, fullName: true, email: true, isActive: true } },
+        user: {
+          select: { id: true, fullName: true, email: true, isActive: true },
+        },
         assignedBy: { select: { id: true, fullName: true, email: true } },
         warehouse: true,
       },

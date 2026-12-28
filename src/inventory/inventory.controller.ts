@@ -28,7 +28,10 @@ import { InventoryAdminGuard } from './inventory-admin.guard';
 import { mapInventoryError } from './inventory-errors';
 import { InventoryService } from './inventory.service';
 import {
-  PrepareTransferDto, ReceiveTransferDto, TransferDispatchDto, VerifyTransferDto,
+  PrepareTransferDto,
+  ReceiveTransferDto,
+  TransferDispatchDto,
+  VerifyTransferDto,
 } from './dto/transfer.dto';
 import { InventoryTransferService } from './inventory-transfer.service';
 
@@ -37,42 +40,131 @@ import { InventoryTransferService } from './inventory-transfer.service';
 @UseGuards(SessionGuard)
 @Controller('inventory')
 export class InventoryController {
-  constructor(private readonly inventory: InventoryService, private readonly transfers: InventoryTransferService) {}
+  constructor(
+    private readonly inventory: InventoryService,
+    private readonly transfers: InventoryTransferService,
+  ) {}
+
+  @Get('my-assignments')
+  @ApiOperation({ summary: 'Get current staff active inventory assignments' })
+  async myAssignments(@Req() request: AuthenticatedRequest) {
+    try {
+      return {
+        data: await this.inventory.myAssignments(request.staff!.userId),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
+  }
 
   @Get('transfers')
   @ApiOperation({ summary: 'List stock transfers' })
-  async listTransfers() {
-    try { return { data: await this.transfers.list() }; } catch (error) { mapInventoryError(error); }
+  async listTransfers(@Req() request: AuthenticatedRequest) {
+    try {
+      const assignments = await this.inventory.myAssignments(
+        request.staff!.userId,
+      );
+
+      return {
+        data: await this.transfers.list(
+          assignments.warehouseAssignments.map((a) => a.warehouse.id),
+          assignments.riderAssignments.map((a) => a.pushcart.id),
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
   }
 
   @Post('transfers/prepare')
   @ApiOperation({ summary: 'Prepare transfer using FEFO batch allocation' })
-  async prepareTransfer(@Req() request: AuthenticatedRequest, @Body() dto: PrepareTransferDto) {
-    try { return { data: await this.transfers.prepare(request.staff!.userId, dto) }; } catch (error) { mapInventoryError(error); }
+  async prepareTransfer(
+    @Req() request: AuthenticatedRequest,
+    @Body() dto: PrepareTransferDto,
+  ) {
+    try {
+      return { data: await this.transfers.prepare(request.staff!.userId, dto) };
+    } catch (error) {
+      mapInventoryError(error);
+    }
   }
 
   @Post('transfers/:id/dispatch')
   @ApiOperation({ summary: 'Dispatch prepared transfer' })
-  async dispatchTransfer(@Req() request: AuthenticatedRequest, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: TransferDispatchDto) {
-    try { return { data: await this.transfers.dispatch(request.staff!.userId, id, dto.operationKey) }; } catch (error) { mapInventoryError(error); }
+  async dispatchTransfer(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: TransferDispatchDto,
+  ) {
+    try {
+      return {
+        data: await this.transfers.dispatch(
+          request.staff!.userId,
+          id,
+          dto.operationKey,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
   }
 
   @Post('transfers/:id/receive')
   @ApiOperation({ summary: 'Record received transfer quantities' })
-  async receiveTransfer(@Req() request: AuthenticatedRequest, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ReceiveTransferDto) {
-    try { return { data: await this.transfers.receive(request.staff!.userId, id, dto.items) }; } catch (error) { mapInventoryError(error); }
+  async receiveTransfer(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReceiveTransferDto,
+  ) {
+    try {
+      return {
+        data: await this.transfers.receive(
+          request.staff!.userId,
+          id,
+          dto.items,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
   }
 
   @Post('transfers/:id/verify')
   @ApiOperation({ summary: 'Verify received transfer quantities' })
-  async verifyTransfer(@Req() request: AuthenticatedRequest, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: VerifyTransferDto) {
-    try { return { data: await this.transfers.verify(request.staff!.userId, id, dto.items) }; } catch (error) { mapInventoryError(error); }
+  async verifyTransfer(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: VerifyTransferDto,
+  ) {
+    try {
+      return {
+        data: await this.transfers.verify(request.staff!.userId, id, dto.items),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
   }
 
   @Post('transfers/:id/settle')
-  @ApiOperation({ summary: 'Settle verified transfer into destination inventory' })
-  async settleTransfer(@Req() request: AuthenticatedRequest, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: TransferDispatchDto) {
-    try { return { data: await this.transfers.settle(request.staff!.userId, id, dto.operationKey) }; } catch (error) { mapInventoryError(error); }
+  @ApiOperation({
+    summary: 'Settle verified transfer into destination inventory',
+  })
+  async settleTransfer(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: TransferDispatchDto,
+  ) {
+    try {
+      return {
+        data: await this.transfers.settle(
+          request.staff!.userId,
+          id,
+          dto.operationKey,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
   }
 
   @Get('products')
@@ -228,7 +320,9 @@ export class InventoryController {
 
   @Post('grants')
   @UseGuards(InventoryAdminGuard)
-  @ApiOperation({ summary: 'Grant warehouse stock adjustment permission (admin)' })
+  @ApiOperation({
+    summary: 'Grant warehouse stock adjustment permission (admin)',
+  })
   async createGrant(
     @Req() request: AuthenticatedRequest,
     @Body() dto: CreateGrantDto,
