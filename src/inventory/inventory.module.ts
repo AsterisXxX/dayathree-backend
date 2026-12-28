@@ -7,22 +7,14 @@ import { InventoryController } from './inventory.controller';
 import { InventoryGrantProvisioningService } from './inventory-grant-provisioning.service';
 import { InventoryService } from './inventory.service';
 import { InventoryTransactionService } from './inventory-transaction.service';
+import { InventoryTransferService } from './inventory-transfer.service';
 
 @Module({
   imports: [PrismaModule, AuthModule],
   controllers: [InventoryController],
-  providers: [
-    InventoryAdminGuard,
-    InventoryTransactionService,
-    InventoryGrantProvisioningService,
-    InventoryAssignmentProvisioningService,
-    InventoryService,
-  ],
-  exports: [
-    InventoryService,
-    InventoryTransactionService,
-    InventoryGrantProvisioningService,
-    InventoryAssignmentProvisioningService,
-  ],
+  providers: [InventoryAdminGuard, InventoryTransactionService, InventoryTransferService,
+    InventoryGrantProvisioningService, InventoryAssignmentProvisioningService, InventoryService],
+  exports: [InventoryService, InventoryTransactionService, InventoryTransferService,
+    InventoryGrantProvisioningService, InventoryAssignmentProvisioningService],
 })
 export class InventoryModule {}
