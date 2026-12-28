@@ -44,6 +44,10 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
     const prepareKey = `BE004-MULTI-PREP-${token}`;
     const dispatchKey = `BE004-MULTI-DISP-${token}`;
     const settlementKey = `BE004-MULTI-SETTLE-${token}`;
+    const racePrepareKey = `BE004-RACE-PREP-${token}`;
+    const raceDispatchKey = `BE004-RACE-DISP-${token}`;
+    const raceSettlementKeyA = `BE004-RACE-SET-A-${token}`;
+    const raceSettlementKeyB = `BE004-RACE-SET-B-${token}`;
 
     beforeAll(async () => {
         const current = await prisma.$queryRaw<Array<{ database_name: string }>>`
@@ -182,7 +186,7 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
         try {
             if (verifiedTarget) {
                 const transferRows = await prisma.stockTransfer.findMany({
-                    where: { referenceCode: `MULTI-${token}` }, select: { id: true },
+                    where: { referenceCode: { in: [`MULTI-${token}`, `MULTI-RACE-${token}`] } }, select: { id: true },
                 });
                 const transferIds = transferRows.map((row) => row.id);
                 // Delete only rows belonging to this unique fixture, in FK order.
@@ -200,12 +204,12 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
                 await prisma.stockTransfer.deleteMany({ where: { id: { in: transferIds } } });
                 await prisma.stockMovement.deleteMany({
                     where: {
-                        operationKey: { in: [prepareKey, dispatchKey, settlementKey] },
+                        operationKey: { in: [prepareKey, dispatchKey, settlementKey, racePrepareKey, raceDispatchKey, raceSettlementKeyA, raceSettlementKeyB] },
                     }
                 });
                 await prisma.inventoryOperation.deleteMany({
                     where: {
-                        operationKey: { in: [prepareKey, dispatchKey, settlementKey] },
+                        operationKey: { in: [prepareKey, dispatchKey, settlementKey, racePrepareKey, raceDispatchKey, raceSettlementKeyA, raceSettlementKeyB] },
                     }
                 });
                 if (ids.actor) await prisma.inventoryPermissionGrant.deleteMany({ where: { userId: ids.actor } });
@@ -511,7 +515,20 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
             .rejects.toThrow('INVENTORY_PERMISSION_DENIED');
         await assertUnsettled();
 
-        const settled = await service.settle(ids.actor!, prepared.transfer.id, settlementKey);
+        // CONCURRENT_SETTLEMENT_REGRESSION: identical keys racing on one transfer.
+        // PostgreSQL Serializable can reject one transaction with P2034/P2002;
+        // it is also valid for the second caller to observe a replay.
+        const sameKeyRace = await Promise.allSettled([
+            service.settle(ids.actor!, prepared.transfer.id, settlementKey),
+            service.settle(ids.actor!, prepared.transfer.id, settlementKey),
+        ]);
+        const successfulSameKey = sameKeyRace.filter(
+            (x): x is PromiseFulfilledResult<Awaited<ReturnType<typeof service.settle>>> =>
+                x.status === 'fulfilled',
+        );
+        expect(successfulSameKey.length).toBeGreaterThanOrEqual(1);
+        expect(successfulSameKey.some((x) => x.value.replayed === false)).toBe(true);
+        const settled = successfulSameKey.find((x) => !x.value.replayed)!.value;
         expect(settled.replayed).toBe(false);
         expect(settled.transfer.status).toBe('COMPLETED');
         const acceptanceRows = await prisma.stockTransferAcceptance.findMany({
@@ -583,5 +600,49 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
         const sourceBalances = await prisma.stockBalance.findMany({ where: { locationId: ids.warehouseLocation } });
         expect(sourceBalances.reduce((n, x) => n + x.quantityOnHand, 0)).toBe(5);
         expect(sourceBalances.reduce((n, x) => n + x.quantityHeld, 0)).toBe(0);
+
+        // CONCURRENT_SETTLEMENT_REGRESSION: distinct keys competing to settle
+        // a second, verified transfer. Only one may commit stock activation.
+        const racePrepared = await service.prepare(ids.actor!, {
+            operationKey: racePrepareKey,
+            referenceCode: `MULTI-RACE-${token}`,
+            warehouseId: ids.warehouse!,
+            pushcartId: ids.pushcart!,
+            items: [{ productId: ids.product!, quantity: 2 }],
+        });
+        expect(racePrepared.transfer.items).toHaveLength(1);
+        await service.dispatch(ids.actor!, racePrepared.transfer.id, raceDispatchKey);
+        const raceItems = racePrepared.transfer.items.map((item) => ({
+            itemId: item.id, quantity: item.preparedQuantity,
+        }));
+        await service.receive(ids.actor!, racePrepared.transfer.id, raceItems);
+        await service.verify(ids.actor!, racePrepared.transfer.id, raceItems);
+
+        const distinctKeyRace = await Promise.allSettled([
+            service.settle(ids.actor!, racePrepared.transfer.id, raceSettlementKeyA),
+            service.settle(ids.actor!, racePrepared.transfer.id, raceSettlementKeyB),
+        ]);
+        expect(distinctKeyRace.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+        expect(distinctKeyRace.filter((x) => x.status === 'rejected')).toHaveLength(1);
+        const raceKeys = [raceSettlementKeyA, raceSettlementKeyB];
+        const winningOps = await prisma.inventoryOperation.findMany({
+            where: { operationKey: { in: raceKeys } },
+        });
+        expect(winningOps).toHaveLength(1);
+        expect(await prisma.stockTransferAcceptance.count({
+            where: { operationKey: { in: raceKeys } },
+        })).toBe(1);
+        expect(await prisma.stockMovement.count({
+            where: { operationKey: { in: raceKeys } },
+        })).toBe(1);
+        expect((await prisma.stockTransfer.findUniqueOrThrow({
+            where: { id: racePrepared.transfer.id },
+        })).status).toBe('COMPLETED');
+        expect((await prisma.stockBalance.findMany({
+            where: { locationId: ids.pushcartLocation! },
+        })).reduce((total, row) => total + row.quantityOnHand, 0)).toBe(17);
+        expect((await prisma.stockBalance.findMany({
+            where: { locationId: ids.warehouseLocation! },
+        })).reduce((total, row) => total + row.quantityOnHand, 0)).toBe(3);
     });
 });
