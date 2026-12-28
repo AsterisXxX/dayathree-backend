@@ -178,11 +178,11 @@ export class InventoryTransferService {
   async dispatch(actorUserId: string, transferId: string, operationKey: string) {
     return this.prisma.$transaction(async (tx) => {
       const transfer = await tx.stockTransfer.findUnique({ where: { id: transferId }, include: { items: true, warehouse: { include: { inventoryLocation: true } } } });
-      if (!transfer) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
-      if (transfer.status !== StockTransferStatus.PREPARED || !transfer.warehouse.inventoryLocation) throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+      if (!transfer || !transfer.warehouse.inventoryLocation) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
       await this.authorize(tx, actorUserId, 'TRANSFER_DISPATCH', transfer.warehouse.inventoryLocation.id);
       const op = await this.operation(tx, operationKey, InventoryOperationType.TRANSFER_DISPATCH, `transfer:${transferId}`, { transferId }, actorUserId);
       if (op.replayed) return { transfer, replayed: true };
+      if (transfer.status !== StockTransferStatus.PREPARED) throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
       for (let i = 0; i < transfer.items.length; i++) {
         const item = transfer.items[i];
         const balance = await tx.stockBalance.findUniqueOrThrow({ where: { locationId_batchId_bucket: {
