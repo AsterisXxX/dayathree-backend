@@ -468,6 +468,57 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
         expect(settledAgain.replayed).toBe(true);
         expect(await prisma.stockTransferAcceptance.count({ where: { operationKey: settlementKey } })).toBe(2);
         expect(await prisma.stockMovement.count({ where: { operationKey: settlementKey } })).toBe(2);
+        // FINALITY_REGRESSION: COMPLETED is immutable under new mutation attempts.
+        // A same-key settle replay is allowed (checked above), but a different
+        // operation key must not create another acceptance or movement.
+        const completedTransfer = await prisma.stockTransfer.findUniqueOrThrow({
+            where: { id: prepared.transfer.id }, include: { items: true },
+        });
+        const completedSnapshot = completedTransfer.items.map((item) => ({
+            id: item.id,
+            receivedQuantity: item.receivedQuantity,
+            verifiedQuantity: item.verifiedQuantity,
+        }));
+        const receiveAgainItems = prepared.transfer.items.map((item) => ({
+            itemId: item.id, quantity: item.preparedQuantity,
+        }));
+        const verifyAgainItems = prepared.transfer.items.map((item) => ({
+            itemId: item.id, quantity: item.preparedQuantity,
+        }));
+        await expect(service.receive(ids.actor!, prepared.transfer.id, receiveAgainItems))
+            .rejects.toThrow('INVENTORY_TRANSFER_STATE_INVALID');
+        await expect(service.verify(ids.actor!, prepared.transfer.id, verifyAgainItems))
+            .rejects.toThrow('INVENTORY_TRANSFER_STATE_INVALID');
+
+        const alternateSettlementKey = `BE004-MULTI-SETTLE-ALT-${token}`;
+        await expect(service.settle(ids.actor!, prepared.transfer.id, alternateSettlementKey))
+            .rejects.toThrow('INVENTORY_TRANSFER_STATE_INVALID');
+        // A failed transaction must roll back its newly inserted operation.
+        expect(await prisma.inventoryOperation.count({
+            where: { operationKey: alternateSettlementKey },
+        })).toBe(0);
+        expect(await prisma.stockMovement.count({
+            where: { operationKey: alternateSettlementKey },
+        })).toBe(0);
+        expect(await prisma.stockTransferAcceptance.count({
+            where: { operationKey: alternateSettlementKey },
+        })).toBe(0);
+        expect(await prisma.stockTransferAcceptance.count({
+            where: { operationKey: settlementKey },
+        })).toBe(2);
+        expect(await prisma.stockMovement.count({
+            where: { operationKey: settlementKey },
+        })).toBe(2);
+        const finalTransfer = await prisma.stockTransfer.findUniqueOrThrow({
+            where: { id: prepared.transfer.id }, include: { items: true },
+        });
+        expect(finalTransfer.status).toBe('COMPLETED');
+        expect(finalTransfer.items.map((item) => ({
+            id: item.id,
+            receivedQuantity: item.receivedQuantity,
+            verifiedQuantity: item.verifiedQuantity,
+        }))).toEqual(completedSnapshot);
+
         const destinationBalances = await prisma.stockBalance.findMany({ where: { locationId: ids.pushcartLocation } });
         expect(destinationBalances.reduce((n, x) => n + x.quantityOnHand, 0)).toBe(15);
         const sourceBalances = await prisma.stockBalance.findMany({ where: { locationId: ids.warehouseLocation } });
