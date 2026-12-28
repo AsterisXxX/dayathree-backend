@@ -5,6 +5,8 @@ import {
   InventoryStockBucket,
   Prisma,
   StockTransferStatus,
+  StockTransferResolutionType,
+  StockTransferResolutionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -424,6 +426,94 @@ export class InventoryTransferService {
         status: StockTransferStatus.VERIFIED, verifiedById: actorUserId, verifiedAt: new Date(),
       }, include: { items: true } }) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  /** Staged service-only flow: no API route and no stock mutations. */
+  async requestResolution(actorUserId: string, transferItemId: string, input: {
+    requestKey: string; resolutionType: StockTransferResolutionType; quantity: number; reason: string;
+  }) {
+    if (!UUID.test(actorUserId) || !UUID.test(transferItemId) ||
+        typeof input.requestKey !== 'string' || !input.requestKey.trim() || input.requestKey.length > 150 ||
+        !Object.values(StockTransferResolutionType).includes(input.resolutionType) ||
+        !Number.isSafeInteger(input.quantity) || input.quantity <= 0 ||
+        typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > 500) {
+      throw new Error('INVALID_INVENTORY_COMMAND');
+    }
+    const reason = input.reason.trim();
+    return this.prisma.$transaction(async (tx) => {
+      const item = await tx.stockTransferItem.findUnique({
+        where: { id: transferItemId },
+        include: { transfer: { include: { pushcart: { include: { inventoryLocation: true } } } } },
+      });
+      if (!item?.transfer.pushcart.inventoryLocation) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+      await this.authorize(tx, actorUserId, 'TRANSFER_VERIFICATION', item.transfer.pushcart.inventoryLocation.id);
+      await this.assertCheckerVerificationAuthorized(tx, actorUserId, item.transfer.warehouseId);
+      // Serialize requests, approvals and rejections for the same transfer.
+      await tx.$queryRaw`SELECT "id" FROM "stock_transfers" WHERE "id" = ${item.transferId}::uuid FOR UPDATE`;
+      const existing = await tx.stockTransferResolution.findUnique({ where: { requestKey: input.requestKey } });
+      if (existing) {
+        if (existing.transferItemId !== item.id || existing.requestedById !== actorUserId ||
+            existing.resolutionType !== input.resolutionType || existing.quantity !== input.quantity ||
+            existing.reason !== reason) throw new Error('INVENTORY_IDEMPOTENCY_CONFLICT');
+        return { resolution: existing, replayed: true };
+      }
+      if (item.transfer.status !== StockTransferStatus.VERIFIED || item.dispatchedQuantity === null ||
+          item.verifiedQuantity === null) throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+      const shortage = item.dispatchedQuantity - item.verifiedQuantity;
+      if (shortage <= 0) throw new Error('INVENTORY_TRANSFER_RESOLUTION_QUANTITY_INVALID');
+      const reserved = await tx.stockTransferResolution.aggregate({
+        where: { transferItemId: item.id, status: { in: [
+          StockTransferResolutionStatus.PENDING,
+          StockTransferResolutionStatus.APPROVED,
+          StockTransferResolutionStatus.SETTLED,
+        ] } }, _sum: { quantity: true },
+      });
+      if ((reserved._sum.quantity ?? 0) + input.quantity > shortage) {
+        throw new Error('INVENTORY_TRANSFER_RESOLUTION_QUANTITY_INVALID');
+      }
+      const resolution = await tx.stockTransferResolution.create({ data: {
+        transferItemId: item.id, requestKey: input.requestKey,
+        resolutionType: input.resolutionType, quantity: input.quantity, reason,
+        requestedById: actorUserId, status: StockTransferResolutionStatus.PENDING,
+      } });
+      return { resolution, replayed: false };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 15000 });
+  }
+
+  /** Staged review: requires checker scope AND discrepancy grant, with separation of duties. */
+  async decideResolution(actorUserId: string, resolutionId: string, decision: 'APPROVE' | 'REJECT', rejectionReason?: string) {
+    if (!UUID.test(actorUserId) || !UUID.test(resolutionId) ||
+        !['APPROVE', 'REJECT'].includes(decision) ||
+        (decision === 'REJECT' && (typeof rejectionReason !== 'string' || !rejectionReason.trim() || rejectionReason.length > 500))) {
+      throw new Error('INVALID_INVENTORY_COMMAND');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const resolution = await tx.stockTransferResolution.findUnique({
+        where: { id: resolutionId },
+        include: { transferItem: { include: { transfer: { include: {
+          pushcart: { include: { inventoryLocation: true } },
+        } } } } },
+      });
+      const location = resolution?.transferItem.transfer.pushcart.inventoryLocation;
+      if (!resolution || !location) {
+        throw new Error('INVENTORY_TRANSFER_RESOLUTION_NOT_FOUND');
+      }
+      const transfer = resolution.transferItem.transfer;
+      await this.authorize(tx, actorUserId, 'DISCREPANCY_SETTLEMENT', location.id);
+      await this.assertCheckerVerificationAuthorized(tx, actorUserId, transfer.warehouseId);
+      if (resolution.requestedById === actorUserId) throw new Error('INVENTORY_PERMISSION_DENIED');
+      await tx.$queryRaw`SELECT "id" FROM "stock_transfers" WHERE "id" = ${transfer.id}::uuid FOR UPDATE`;
+      if (transfer.status !== StockTransferStatus.VERIFIED ||
+          resolution.status !== StockTransferResolutionStatus.PENDING) {
+        throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+      }
+      const updated = await tx.stockTransferResolution.update({ where: { id: resolutionId }, data: decision === 'APPROVE'
+        ? { status: StockTransferResolutionStatus.APPROVED, approvedById: actorUserId, approvedAt: new Date() }
+        : { status: StockTransferResolutionStatus.REJECTED, rejectedById: actorUserId,
+            rejectedAt: new Date(), rejectionReason: rejectionReason!.trim() },
+      });
+      return { resolution: updated };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 15000 });
   }
 
   async settle(actorUserId: string, transferId: string, operationKey: string) {

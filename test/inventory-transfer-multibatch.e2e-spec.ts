@@ -44,6 +44,8 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
     const prepareKey = `BE004-MULTI-PREP-${token}`;
     const dispatchKey = `BE004-MULTI-DISP-${token}`;
     const settlementKey = `BE004-MULTI-SETTLE-${token}`;
+    const resolutionPrepareKey = `BE004-RES-PREP-${token}`;
+    const resolutionDispatchKey = `BE004-RES-DISP-${token}`;
     const racePrepareKey = `BE004-RACE-PREP-${token}`;
     const raceDispatchKey = `BE004-RACE-DISP-${token}`;
     const raceSettlementKeyA = `BE004-RACE-SET-A-${token}`;
@@ -186,7 +188,7 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
         try {
             if (verifiedTarget) {
                 const transferRows = await prisma.stockTransfer.findMany({
-                    where: { referenceCode: { in: [`MULTI-${token}`, `MULTI-RACE-${token}`] } }, select: { id: true },
+                    where: { referenceCode: { in: [`MULTI-${token}`, `MULTI-RACE-${token}`, `MULTI-RES-${token}`] } }, select: { id: true },
                 });
                 const transferIds = transferRows.map((row) => row.id);
                 // Delete only rows belonging to this unique fixture, in FK order.
@@ -204,14 +206,19 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
                 await prisma.stockTransfer.deleteMany({ where: { id: { in: transferIds } } });
                 await prisma.stockMovement.deleteMany({
                     where: {
-                        operationKey: { in: [prepareKey, dispatchKey, settlementKey, racePrepareKey, raceDispatchKey, raceSettlementKeyA, raceSettlementKeyB] },
+                        operationKey: { in: [prepareKey, dispatchKey, settlementKey, racePrepareKey, raceDispatchKey, raceSettlementKeyA, raceSettlementKeyB, resolutionPrepareKey, resolutionDispatchKey] },
                     }
                 });
                 await prisma.inventoryOperation.deleteMany({
                     where: {
-                        operationKey: { in: [prepareKey, dispatchKey, settlementKey, racePrepareKey, raceDispatchKey, raceSettlementKeyA, raceSettlementKeyB] },
+                        operationKey: { in: [prepareKey, dispatchKey, settlementKey, racePrepareKey, raceDispatchKey, raceSettlementKeyA, raceSettlementKeyB, resolutionPrepareKey, resolutionDispatchKey] },
                     }
                 });
+                if (ids.issuer) {
+                    await prisma.inventoryPermissionGrant.deleteMany({ where: { userId: ids.issuer } });
+                    await prisma.warehouseStaffAssignment.deleteMany({ where: { userId: ids.issuer } });
+                    await prisma.userRole.deleteMany({ where: { userId: ids.issuer } });
+                }
                 if (ids.actor) await prisma.inventoryPermissionGrant.deleteMany({ where: { userId: ids.actor } });
                 if (ids.actor) {
                     await prisma.riderPushcartAssignment.deleteMany({ where: { riderUserId: ids.actor } });
@@ -645,4 +652,62 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
             where: { locationId: ids.warehouseLocation! },
         })).reduce((total, row) => total + row.quantityOnHand, 0)).toBe(3);
     });
+    it('RESOLUTION_REQUEST_APPROVAL_REGRESSION: stages decisions without stock credit', async () => {
+        // 3 units remain at warehouse after normal + concurrent transfer tests.
+        const prepared = await service.prepare(ids.actor!, {
+            operationKey: resolutionPrepareKey, referenceCode: `MULTI-RES-${token}`,
+            warehouseId: ids.warehouse!, pushcartId: ids.pushcart!,
+            items: [{ productId: ids.product!, quantity: 3 }],
+        });
+        await service.dispatch(ids.actor!, prepared.transfer.id, resolutionDispatchKey);
+        const item = prepared.transfer.items[0];
+        await service.receive(ids.actor!, prepared.transfer.id, [{ itemId: item.id, quantity: 1 }]);
+        await service.verify(ids.actor!, prepared.transfer.id, [{
+            itemId: item.id, quantity: 1, discrepancyReason: 'Two units not received',
+        }]);
+        const before = await prisma.stockMovement.count();
+        const balancesBefore = await prisma.stockBalance.findMany({ where: { locationId: ids.pushcartLocation! } });
+        const key = `BE004-RES-REQ-${token}`;
+        const input = { requestKey: key, resolutionType: 'APPROVED_DISCREPANCY' as const,
+            quantity: 2, reason: 'Two units missing during transport' };
+        const requested = await service.requestResolution(ids.actor!, item.id, input);
+        expect(requested.replayed).toBe(false);
+        expect(requested.resolution.status).toBe('PENDING');
+        expect((await service.requestResolution(ids.actor!, item.id, input)).replayed).toBe(true);
+        await expect(service.requestResolution(ids.actor!, item.id, { ...input, quantity: 1 }))
+            .rejects.toThrow('INVENTORY_IDEMPOTENCY_CONFLICT');
+        await expect(service.requestResolution(ids.actor!, item.id, { ...input, requestKey: `${key}-excess`, quantity: 1 }))
+            .rejects.toThrow('INVENTORY_TRANSFER_RESOLUTION_QUANTITY_INVALID');
+        await expect(service.decideResolution(ids.actor!, requested.resolution.id, 'APPROVE'))
+            .rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+        // Separately assigned, authorized Checker makes the decision.
+        const checkerRole = await prisma.role.findUniqueOrThrow({ where: { code: 'CHECKER' } });
+        await prisma.userRole.create({ data: { userId: ids.issuer!, roleId: checkerRole.id } });
+        await prisma.warehouseStaffAssignment.create({ data: {
+            userId: ids.issuer!, warehouseId: ids.warehouse!, assignedById: ids.actor!,
+            startsAt: new Date(Date.now() - 60000),
+        } });
+        await prisma.inventoryPermissionGrant.create({ data: {
+            userId: ids.issuer!, grantedById: ids.actor!, locationId: ids.pushcartLocation!,
+            action: 'DISCREPANCY_SETTLEMENT', reason: 'Test reviewer',
+        } });
+        const rejected = await service.decideResolution(ids.issuer!, requested.resolution.id, 'REJECT', 'Investigate further');
+        expect(rejected.resolution.status).toBe('REJECTED');
+        const replacement = await service.requestResolution(ids.actor!, item.id, {
+            ...input, requestKey: `${key}-replacement`,
+        });
+        const approved = await service.decideResolution(ids.issuer!, replacement.resolution.id, 'APPROVE');
+        expect(approved.resolution.status).toBe('APPROVED');
+        await expect(service.decideResolution(ids.issuer!, replacement.resolution.id, 'APPROVE'))
+            .rejects.toThrow('INVENTORY_TRANSFER_STATE_INVALID');
+        expect(await prisma.stockMovement.count()).toBe(before);
+        expect(await prisma.stockBalance.findMany({ where: { locationId: ids.pushcartLocation! } }))
+            .toEqual(balancesBefore);
+        expect((await prisma.stockTransfer.findUniqueOrThrow({ where: { id: prepared.transfer.id } })).status)
+            .toBe('VERIFIED');
+        expect(await prisma.stockTransferAcceptance.count({ where: { transferItemId: item.id } })).toBe(0);
+        await expect(service.settle(ids.actor!, prepared.transfer.id, `BE004-RES-BLOCK-${token}`))
+            .rejects.toThrow('INVENTORY_TRANSFER_DISCREPANCY_REQUIRES_RESOLUTION');
+    });
+
 });
