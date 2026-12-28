@@ -24,20 +24,198 @@ export class InventoryTransferService {
     action: 'TRANSFER_DISPATCH' | 'TRANSFER_RECEIPT' | 'TRANSFER_VERIFICATION' | 'DISCREPANCY_SETTLEMENT',
     locationId: string,
   ) {
+    if (!UUID.test(userId) || !UUID.test(locationId)) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
+    const actorId = userId.toLowerCase();
+    const scopeId = locationId.toLowerCase();
     const now = new Date();
-    const grant = await tx.inventoryPermissionGrant.findFirst({
+
+    // Lock actor before reading grants. Administrative grant mutators must
+    // take FOR UPDATE on this user row before changing access.
+    const activeActor = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "users"
+      WHERE "id" = ${actorId}::uuid AND "is_active" = TRUE
+      FOR SHARE
+    `;
+    if (activeActor.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const grants = await tx.inventoryPermissionGrant.findMany({
       where: {
-        userId,
+        userId: actorId,
         action,
-        locationId,
+        locationId: scopeId,
         revokedAt: null,
         grantedAt: { lte: now },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        user: { isActive: true },
       },
+      orderBy: { id: 'asc' },
+      take: 2,
       select: { id: true },
     });
-    if (!grant) throw new Error('INVENTORY_PERMISSION_DENIED');
+    // Deny ambiguous permissions as well as absent ones.
+    if (grants.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "inventory_permission_grants"
+      WHERE "id" = ${grants[0].id}::uuid
+        AND "user_id" = ${actorId}::uuid
+        AND "location_id" = ${scopeId}::uuid
+        AND "action" = ${action}::"InventoryPermissionAction"
+        AND "revoked_at" IS NULL
+        AND "granted_at" <= ${now}
+        AND ("expires_at" IS NULL OR "expires_at" > ${now})
+      FOR SHARE
+    `;
+    if (locked.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+  }
+
+  /** Warehouse prepare/dispatch requires an active warehouse staff assignment. */
+  private async assertWarehouseTransferAuthorized(
+    tx: Prisma.TransactionClient,
+    actorUserId: string,
+    warehouseId: string,
+  ): Promise<void> {
+    if (!UUID.test(actorUserId) || !UUID.test(warehouseId)) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
+    const userId = actorUserId.toLowerCase();
+    const whId = warehouseId.toLowerCase();
+    const now = new Date();
+
+    // Lock coordination mirrors the existing Rider/Checker checks.
+    // Administrative revocation must lock the subject user FOR UPDATE.
+    const users = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "users"
+      WHERE "id" = ${userId}::uuid AND "is_active" = TRUE
+      FOR SHARE
+    `;
+    if (users.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const warehouses = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "warehouses"
+      WHERE "id" = ${whId}::uuid AND "is_active" = TRUE
+      FOR SHARE
+    `;
+    if (warehouses.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const assignments = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "warehouse_staff_assignments"
+      WHERE "user_id" = ${userId}::uuid
+        AND "warehouse_id" = ${whId}::uuid
+        AND "revoked_at" IS NULL
+        AND "starts_at" <= ${now}
+        AND ("ends_at" IS NULL OR "ends_at" > ${now})
+      ORDER BY "id" LIMIT 2
+      FOR SHARE
+    `;
+    if (assignments.length !== 1) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
+  }
+
+  /** SOW RID-03: only an active, assigned RIDER may receive stock. */
+  private async assertRiderReceiptAuthorized(
+    tx: Prisma.TransactionClient,
+    actorUserId: string,
+    pushcartId: string,
+  ): Promise<void> {
+    if (!UUID.test(actorUserId) || !UUID.test(pushcartId)) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
+    const userId = actorUserId.toLowerCase();
+    const cartId = pushcartId.toLowerCase();
+    const now = new Date();
+
+    // User-row lock is the coordination point for future role/assignment
+    // mutation APIs. Every mutator must acquire FOR UPDATE on this row.
+    const active = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "users"
+      WHERE "id" = ${userId}::uuid AND "is_active" = TRUE
+      FOR SHARE
+    `;
+    if (active.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const roles = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT ur."role_id" AS "id"
+      FROM "user_roles" ur JOIN "roles" r ON r."id" = ur."role_id"
+      WHERE ur."user_id" = ${userId}::uuid AND r."code" = 'RIDER'
+      FOR SHARE OF ur
+    `;
+    if (roles.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const cart = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "pushcarts"
+      WHERE "id" = ${cartId}::uuid AND "is_active" = TRUE
+      FOR SHARE
+    `;
+    if (cart.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const assignments = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "rider_pushcart_assignments"
+      WHERE "rider_user_id" = ${userId}::uuid
+        AND "pushcart_id" = ${cartId}::uuid
+        AND "revoked_at" IS NULL
+        AND "starts_at" <= ${now}
+        AND ("ends_at" IS NULL OR "ends_at" > ${now})
+      ORDER BY "id" LIMIT 2
+      FOR SHARE
+    `;
+    if (assignments.length !== 1) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
+  }
+
+  /** ADM-03: Checker role + active warehouse assignment are mandatory. */
+  private async assertCheckerVerificationAuthorized(
+    tx: Prisma.TransactionClient,
+    actorUserId: string,
+    warehouseId: string,
+  ): Promise<void> {
+    if (!UUID.test(actorUserId) || !UUID.test(warehouseId)) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
+    const userId = actorUserId.toLowerCase();
+    const sourceWarehouseId = warehouseId.toLowerCase();
+    const now = new Date();
+
+    // For future mutation services: coordinate role/assignment changes
+    // using FOR UPDATE on the actor users row before changing access.
+    const active = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "users"
+      WHERE "id" = ${userId}::uuid AND "is_active" = TRUE
+      FOR SHARE
+    `;
+    if (active.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const roles = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT ur."role_id" AS "id"
+      FROM "user_roles" ur JOIN "roles" r ON r."id" = ur."role_id"
+      WHERE ur."user_id" = ${userId}::uuid AND r."code" = 'CHECKER'
+      FOR SHARE OF ur
+    `;
+    if (roles.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const warehouse = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "warehouses"
+      WHERE "id" = ${sourceWarehouseId}::uuid AND "is_active" = TRUE
+      FOR SHARE
+    `;
+    if (warehouse.length !== 1) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const assignments = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "warehouse_staff_assignments"
+      WHERE "user_id" = ${userId}::uuid
+        AND "warehouse_id" = ${sourceWarehouseId}::uuid
+        AND "revoked_at" IS NULL
+        AND "starts_at" <= ${now}
+        AND ("ends_at" IS NULL OR "ends_at" > ${now})
+      ORDER BY "id" LIMIT 2
+      FOR SHARE
+    `;
+    if (assignments.length !== 1) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
   }
 
   private async operation(
@@ -123,6 +301,12 @@ export class InventoryTransferService {
     const payload = { warehouseId, pushcartId, items };
     const hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     return this.prisma.$transaction(async (tx) => {
+      // Reauthorize before replay: an old operation key is not a permission.
+      const warehouse = await tx.warehouse.findFirst({ where: { id: warehouseId, isActive: true }, include: { inventoryLocation: true } });
+      const pushcart = await tx.pushcart.findFirst({ where: { id: pushcartId, isActive: true }, include: { inventoryLocation: true } });
+      if (!warehouse?.inventoryLocation || !pushcart?.inventoryLocation) throw new Error('INVENTORY_TRANSFER_LOCATION_INVALID');
+      await this.assertWarehouseTransferAuthorized(tx, actorUserId, warehouseId);
+      await this.authorize(tx, actorUserId, 'TRANSFER_DISPATCH', warehouse.inventoryLocation.id);
       const existing = await tx.inventoryOperation.findUnique({ where: { operationKey: input.operationKey } });
       if (existing) {
         if (existing.operationType !== InventoryOperationType.TRANSFER_PREPARATION ||
@@ -134,10 +318,6 @@ export class InventoryTransferService {
         if (!result.transferId) throw new Error('INVENTORY_REPLAY_RESULT_INVALID');
         return { transfer: await tx.stockTransfer.findUniqueOrThrow({ where: { id: result.transferId }, include: { items: true } }), replayed: true };
       }
-      const warehouse = await tx.warehouse.findFirst({ where: { id: warehouseId, isActive: true }, include: { inventoryLocation: true } });
-      const pushcart = await tx.pushcart.findFirst({ where: { id: pushcartId, isActive: true }, include: { inventoryLocation: true } });
-      if (!warehouse?.inventoryLocation || !pushcart?.inventoryLocation) throw new Error('INVENTORY_TRANSFER_LOCATION_INVALID');
-      await this.authorize(tx, actorUserId, 'TRANSFER_DISPATCH', warehouse.inventoryLocation.id);
       await tx.inventoryOperation.create({
         data: { operationKey: input.operationKey, operationType: InventoryOperationType.TRANSFER_PREPARATION,
           scopeKey: `warehouse:${warehouseId}`, requestHash: hash, actorUserId },
@@ -180,6 +360,7 @@ export class InventoryTransferService {
     return this.prisma.$transaction(async (tx) => {
       const transfer = await tx.stockTransfer.findUnique({ where: { id: transferId }, include: { items: true, warehouse: { include: { inventoryLocation: true } } } });
       if (!transfer || !transfer.warehouse.inventoryLocation) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+      await this.assertWarehouseTransferAuthorized(tx, actorUserId, transfer.warehouseId);
       await this.authorize(tx, actorUserId, 'TRANSFER_DISPATCH', transfer.warehouse.inventoryLocation.id);
       const op = await this.operation(tx, operationKey, InventoryOperationType.TRANSFER_DISPATCH, `transfer:${transferId}`, { transferId }, actorUserId);
       if (op.replayed) return { transfer, replayed: true };
@@ -207,6 +388,7 @@ export class InventoryTransferService {
       if (!transfer) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
       if (transfer.status !== StockTransferStatus.IN_TRANSIT || !transfer.pushcart.inventoryLocation) throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
       await this.authorize(tx, actorUserId, 'TRANSFER_RECEIPT', transfer.pushcart.inventoryLocation.id);
+      await this.assertRiderReceiptAuthorized(tx, actorUserId, transfer.pushcartId);
       if (items.length !== transfer.items.length || items.some((x) => !Number.isSafeInteger(x.quantity) || x.quantity < 0)) throw new Error('INVALID_INVENTORY_COMMAND');
       for (const item of transfer.items) {
         const input = items.find((x) => x.itemId === item.id);
@@ -225,6 +407,7 @@ export class InventoryTransferService {
       if (!transfer) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
       if (transfer.status !== StockTransferStatus.RECEIVED || !transfer.pushcart.inventoryLocation) throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
       await this.authorize(tx, actorUserId, 'TRANSFER_VERIFICATION', transfer.pushcart.inventoryLocation.id);
+      await this.assertCheckerVerificationAuthorized(tx, actorUserId, transfer.warehouseId);
       if (items.length !== transfer.items.length) throw new Error('INVALID_INVENTORY_COMMAND');
       for (const item of transfer.items) {
         const input = items.find((x) => x.itemId === item.id);

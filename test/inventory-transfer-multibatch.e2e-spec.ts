@@ -37,6 +37,10 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
         batches: string[];
     } = { batches: [] };
     let verifiedTarget = false;
+    let checkerRoleCreated = false;
+    let checkerRoleId: string | undefined;
+    let riderRoleCreated = false;
+    let riderRoleId: string | undefined;
     const prepareKey = `BE004-MULTI-PREP-${token}`;
     const dispatchKey = `BE004-MULTI-DISP-${token}`;
     const settlementKey = `BE004-MULTI-SETTLE-${token}`;
@@ -80,6 +84,23 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
             }
         });
         ids.actor = actor.id;
+        // Fixture receives as RIDER: explicit role required by RID-03.
+        let riderRole = await prisma.role.findUnique({ where: { code: 'RIDER' } });
+        if (!riderRole) {
+            riderRole = await prisma.role.create({ data: { code: 'RIDER', name: 'Rider' } });
+            riderRoleCreated = true;
+        }
+        riderRoleId = riderRole.id;
+        await prisma.userRole.create({ data: { userId: actor.id, roleId: riderRole.id } });
+        // This synthetic E2E actor carries both roles for a single-fixture
+        // lifecycle. Production endpoint identities remain role-specific.
+        let checkerRole = await prisma.role.findUnique({ where: { code: 'CHECKER' } });
+        if (!checkerRole) {
+            checkerRole = await prisma.role.create({ data: { code: 'CHECKER', name: 'Checker' } });
+            checkerRoleCreated = true;
+        }
+        checkerRoleId = checkerRole.id;
+        await prisma.userRole.create({ data: { userId: actor.id, roleId: checkerRole.id } });
         const issuer = await prisma.user.create({
             data: {
                 email: `be004-multi-issuer-${token}@example.invalid`,
@@ -99,6 +120,13 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
             }
         });
         ids.warehouse = warehouse.id;
+        await prisma.warehouseStaffAssignment.create({
+            data: {
+                userId: actor.id, warehouseId: warehouse.id,
+                assignedById: issuer.id,
+                startsAt: new Date(Date.now() - 60000),
+            },
+        });
         const cart = await prisma.pushcart.create({
             data: {
                 code: `CART-${token}`, name: 'BE004 test pushcart',
@@ -109,6 +137,12 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
         ids.warehouseLocation = warehouseLocation.id;
         const pushcartLocation = await prisma.inventoryLocation.create({ data: { pushcartId: cart.id } });
         ids.pushcartLocation = pushcartLocation.id;
+        await prisma.riderPushcartAssignment.create({
+            data: {
+                riderUserId: actor.id, pushcartId: cart.id, assignedById: issuer.id,
+                startsAt: new Date(Date.now() - 60000),
+            },
+        });
 
         for (const [action, locationId] of [
             ['TRANSFER_DISPATCH', warehouseLocation.id],
@@ -175,6 +209,17 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
                     }
                 });
                 if (ids.actor) await prisma.inventoryPermissionGrant.deleteMany({ where: { userId: ids.actor } });
+                if (ids.actor) {
+                    await prisma.riderPushcartAssignment.deleteMany({ where: { riderUserId: ids.actor } });
+                    await prisma.warehouseStaffAssignment.deleteMany({ where: { userId: ids.actor } });
+                    await prisma.userRole.deleteMany({ where: { userId: ids.actor } });
+                }
+                if (riderRoleCreated && riderRoleId) {
+                    await prisma.role.delete({ where: { id: riderRoleId } });
+                }
+                if (checkerRoleCreated && checkerRoleId) {
+                    await prisma.role.delete({ where: { id: checkerRoleId } });
+                }
                 if (ids.warehouseLocation || ids.pushcartLocation) {
                     await prisma.stockBalance.deleteMany({
                         where: {
@@ -200,6 +245,32 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
     });
 
     it('allocates FEFO, settles 2 accepted batches under 1 operation, and replays without double-counting', async () => {
+        // Negative warehouse prepare scope: revoked staff assignment must fail
+        // without creating transfer or reserving stock.
+        const warehouseAssignment = await prisma.warehouseStaffAssignment.findFirstOrThrow({
+            where: { userId: ids.actor!, warehouseId: ids.warehouse! },
+        });
+        await prisma.warehouseStaffAssignment.update({
+            where: { id: warehouseAssignment.id }, data: { revokedAt: new Date() },
+        });
+        try {
+            await expect(service.prepare(ids.actor!, {
+                operationKey: prepareKey, referenceCode: `MULTI-${token}`,
+                warehouseId: ids.warehouse!, pushcartId: ids.pushcart!,
+                items: [{ productId: ids.product!, quantity: 15 }],
+            })).rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            expect(await prisma.stockTransfer.count({
+                where: { referenceCode: `MULTI-${token}` },
+            })).toBe(0);
+            expect(await prisma.stockBalance.count({
+                where: { locationId: ids.warehouseLocation!, quantityHeld: { gt: 0 } },
+            })).toBe(0);
+        } finally {
+            await prisma.warehouseStaffAssignment.update({
+                where: { id: warehouseAssignment.id }, data: { revokedAt: null },
+            });
+        }
+
         const prepared = await service.prepare(ids.actor!, {
             operationKey: prepareKey, referenceCode: `MULTI-${token}`,
             warehouseId: ids.warehouse!, pushcartId: ids.pushcart!,
@@ -216,11 +287,167 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
         expect(reserved.reduce((n, x) => n + x.quantityOnHand, 0)).toBe(20);
         expect(reserved.reduce((n, x) => n + x.quantityHeld, 0)).toBe(15);
 
+        // Negative warehouse dispatch scope: revoked assignment must fail,
+        // preserving PREPARED status and reserved warehouse quantity.
+        await prisma.warehouseStaffAssignment.update({
+            where: { id: warehouseAssignment.id }, data: { revokedAt: new Date() },
+        });
+        try {
+            await expect(service.dispatch(
+                ids.actor!, prepared.transfer.id, dispatchKey,
+            )).rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            expect((await prisma.stockTransfer.findUniqueOrThrow({
+                where: { id: prepared.transfer.id },
+            })).status).toBe('PREPARED');
+            const held = await prisma.stockBalance.findMany({
+                where: { locationId: ids.warehouseLocation! },
+            });
+            expect(held.reduce((sum, row) => sum + row.quantityHeld, 0)).toBe(15);
+        } finally {
+            await prisma.warehouseStaffAssignment.update({
+                where: { id: warehouseAssignment.id }, data: { revokedAt: null },
+            });
+        }
+
+        // A revoked grant must deny both prepare replay and dispatch.
+        // The original preparation must remain unchanged.
+        const prepareGrant = await prisma.inventoryPermissionGrant.findFirstOrThrow({
+            where: {
+                userId: ids.actor!,
+                locationId: ids.warehouseLocation!,
+                action: 'TRANSFER_DISPATCH',
+            },
+        });
+        await prisma.inventoryPermissionGrant.update({
+            where: { id: prepareGrant.id }, data: { revokedAt: new Date() },
+        });
+        try {
+            await expect(service.prepare(ids.actor!, {
+                operationKey: prepareKey, referenceCode: `MULTI-${token}`,
+                warehouseId: ids.warehouse!, pushcartId: ids.pushcart!,
+                items: [{ productId: ids.product!, quantity: 15 }],
+            })).rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            await expect(service.dispatch(ids.actor!, prepared.transfer.id, dispatchKey))
+                .rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            const unchanged = await prisma.stockTransfer.findUniqueOrThrow({
+                where: { id: prepared.transfer.id },
+            });
+            expect(unchanged.status).toBe('PREPARED');
+            expect(await prisma.stockMovement.count({ where: { operationKey: dispatchKey } })).toBe(0);
+            expect(await prisma.inventoryOperation.count({ where: { operationKey: dispatchKey } })).toBe(0);
+        } finally {
+            await prisma.inventoryPermissionGrant.update({
+                where: { id: prepareGrant.id }, data: { revokedAt: null },
+            });
+        }
+
         const dispatched = await service.dispatch(ids.actor!, prepared.transfer.id, dispatchKey);
         expect(dispatched.transfer.status).toBe('IN_TRANSIT');
+
+        // Negative RID-03: a revoked assignment must reject receipt and
+        // must leave transfer state and destination stock unchanged.
+        const assignment = await prisma.riderPushcartAssignment.findFirstOrThrow({
+            where: { riderUserId: ids.actor!, pushcartId: ids.pushcart! },
+        });
+        await prisma.riderPushcartAssignment.update({
+            where: { id: assignment.id }, data: { revokedAt: new Date() },
+        });
+        try {
+            await expect(service.receive(ids.actor!, prepared.transfer.id,
+                prepared.transfer.items.map((item) => ({
+                    itemId: item.id, quantity: item.preparedQuantity,
+                })))).rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            const rejectedTransfer = await prisma.stockTransfer.findUniqueOrThrow({
+                where: { id: prepared.transfer.id },
+            });
+            expect(rejectedTransfer.status).toBe('IN_TRANSIT');
+            expect(rejectedTransfer.receivedAt).toBeNull();
+            expect(await prisma.stockBalance.count({
+                where: { locationId: ids.pushcartLocation! },
+            })).toBe(0);
+        } finally {
+            await prisma.riderPushcartAssignment.update({
+                where: { id: assignment.id }, data: { revokedAt: null },
+            });
+        }
+
+        // Negative RID-03: grant/assignment alone cannot replace RIDER role.
+        const riderMembership = await prisma.userRole.findFirstOrThrow({
+            where: { userId: ids.actor!, role: { code: 'RIDER' } },
+        });
+        await prisma.userRole.delete({ where: {
+            userId_roleId: {
+                userId: riderMembership.userId,
+                roleId: riderMembership.roleId,
+            },
+        } });
+        try {
+            await expect(service.receive(ids.actor!, prepared.transfer.id,
+                prepared.transfer.items.map((item) => ({
+                    itemId: item.id, quantity: item.preparedQuantity,
+                })))).rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            expect((await prisma.stockTransfer.findUniqueOrThrow({
+                where: { id: prepared.transfer.id },
+            })).status).toBe('IN_TRANSIT');
+        } finally {
+            await prisma.userRole.create({ data: {
+                userId: riderMembership.userId,
+                roleId: riderMembership.roleId,
+            } });
+        }
+
         const received = await service.receive(ids.actor!, prepared.transfer.id,
             prepared.transfer.items.map((item) => ({ itemId: item.id, quantity: item.preparedQuantity })));
         expect(received.transfer.status).toBe('RECEIVED');
+        // Negative ADM-03: revoked warehouse assignment denies verification.
+        const checkerAssignment = await prisma.warehouseStaffAssignment.findFirstOrThrow({
+            where: { userId: ids.actor!, warehouseId: ids.warehouse! },
+        });
+        await prisma.warehouseStaffAssignment.update({
+            where: { id: checkerAssignment.id }, data: { revokedAt: new Date() },
+        });
+        try {
+            await expect(service.verify(ids.actor!, prepared.transfer.id,
+                prepared.transfer.items.map((item) => ({
+                    itemId: item.id, quantity: item.preparedQuantity,
+                })))).rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            expect((await prisma.stockTransfer.findUniqueOrThrow({
+                where: { id: prepared.transfer.id },
+            })).status).toBe('RECEIVED');
+            expect(await prisma.stockBalance.count({
+                where: { locationId: ids.pushcartLocation! },
+            })).toBe(0);
+        } finally {
+            await prisma.warehouseStaffAssignment.update({
+                where: { id: checkerAssignment.id }, data: { revokedAt: null },
+            });
+        }
+
+        // Negative ADM-03: grant and assignment cannot replace CHECKER role.
+        const checkerMembership = await prisma.userRole.findFirstOrThrow({
+            where: { userId: ids.actor!, role: { code: 'CHECKER' } },
+        });
+        await prisma.userRole.delete({ where: {
+            userId_roleId: {
+                userId: checkerMembership.userId,
+                roleId: checkerMembership.roleId,
+            },
+        } });
+        try {
+            await expect(service.verify(ids.actor!, prepared.transfer.id,
+                prepared.transfer.items.map((item) => ({
+                    itemId: item.id, quantity: item.preparedQuantity,
+                })))).rejects.toThrow('INVENTORY_PERMISSION_DENIED');
+            expect((await prisma.stockTransfer.findUniqueOrThrow({
+                where: { id: prepared.transfer.id },
+            })).status).toBe('RECEIVED');
+        } finally {
+            await prisma.userRole.create({ data: {
+                userId: checkerMembership.userId,
+                roleId: checkerMembership.roleId,
+            } });
+        }
+
         const verified = await service.verify(ids.actor!, prepared.transfer.id,
             prepared.transfer.items.map((item) => ({ itemId: item.id, quantity: item.preparedQuantity })));
         expect(verified.transfer.status).toBe('VERIFIED');
