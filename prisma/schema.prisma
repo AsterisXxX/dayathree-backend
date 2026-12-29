@@ -18,6 +18,28 @@ model User {
   roles        UserRole[]
   sessions     StaffSession[]
 
+  stockMovements StockMovement[]
+
+  createdStockTransfers    StockTransfer[] @relation("TransferCreator")
+  dispatchedStockTransfers StockTransfer[] @relation("TransferDispatcher")
+  receivedStockTransfers   StockTransfer[] @relation("TransferReceiver")
+  verifiedStockTransfers   StockTransfer[] @relation("TransferVerifier")
+
+  requestedStockTransferResolutions StockTransferResolution[] @relation("TransferResolutionRequester")
+  approvedStockTransferResolutions  StockTransferResolution[] @relation("TransferResolutionApprover")
+  rejectedStockTransferResolutions  StockTransferResolution[] @relation("TransferResolutionRejector")
+
+  settledTransferAcceptances StockTransferAcceptance[] @relation("TransferAcceptanceSettler")
+
+  inventoryOperations InventoryOperation[] @relation("InventoryOperationActor")
+
+  inventoryPermissionGrants  InventoryPermissionGrant[] @relation("PermissionGrantee")
+  issuedInventoryGrants      InventoryPermissionGrant[] @relation("PermissionGrantIssuer")
+  riderPushcartAssignments   RiderPushcartAssignment[]  @relation("AssignedRider")
+  issuedRiderAssignments     RiderPushcartAssignment[]  @relation("RiderAssignmentIssuer")
+  warehouseStaffAssignments  WarehouseStaffAssignment[] @relation("AssignedWarehouseStaff")
+  issuedWarehouseAssignments WarehouseStaffAssignment[] @relation("WarehouseAssignmentIssuer")
+
   @@map("users")
 }
 
@@ -58,4 +80,354 @@ model StaffSession {
   @@index([userId])
   @@index([expiresAt])
   @@map("staff_sessions")
+}
+
+model Product {
+  id        String   @id @default(uuid()) @db.Uuid
+  sku       String   @unique @db.VarChar(64)
+  name      String   @db.VarChar(150)
+  baseUnit  String   @map("base_unit") @db.VarChar(20)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  batches InventoryBatch[]
+
+  @@map("products")
+}
+
+model Warehouse {
+  id                String             @id @default(uuid()) @db.Uuid
+  code              String             @unique @db.VarChar(64)
+  name              String             @db.VarChar(150)
+  isActive          Boolean            @default(true) @map("is_active")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+  inventoryLocation InventoryLocation?
+
+  stockTransfers   StockTransfer[]
+  staffAssignments WarehouseStaffAssignment[]
+
+  @@map("warehouses")
+}
+
+model Pushcart {
+  id                String             @id @default(uuid()) @db.Uuid
+  code              String             @unique @db.VarChar(64)
+  name              String             @db.VarChar(150)
+  isActive          Boolean            @default(true) @map("is_active")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+  inventoryLocation InventoryLocation?
+
+  stockTransfers   StockTransfer[]
+  riderAssignments RiderPushcartAssignment[]
+
+  @@map("pushcarts")
+}
+
+model InventoryLocation {
+  id          String   @id @default(uuid()) @db.Uuid
+  warehouseId String?  @unique @map("warehouse_id") @db.Uuid
+  pushcartId  String?  @unique @map("pushcart_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  warehouse Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  pushcart  Pushcart?  @relation(fields: [pushcartId], references: [id], onDelete: Restrict)
+
+  balances         StockBalance[]
+  permissionGrants InventoryPermissionGrant[]
+
+  @@map("inventory_locations")
+}
+
+model InventoryBatch {
+  id        String    @id @default(uuid()) @db.Uuid
+  productId String    @map("product_id") @db.Uuid
+  batchCode String    @map("batch_code") @db.VarChar(100)
+  expiresAt DateTime? @map("expires_at") @db.Date
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  product       Product             @relation(fields: [productId], references: [id], onDelete: Restrict)
+  balances      StockBalance[]
+  transferItems StockTransferItem[]
+
+  @@unique([productId, batchCode])
+  @@index([expiresAt])
+  @@map("inventory_batches")
+}
+
+model StockBalance {
+  id             String               @id @default(uuid()) @db.Uuid
+  locationId     String               @map("location_id") @db.Uuid
+  batchId        String               @map("batch_id") @db.Uuid
+  bucket         InventoryStockBucket @default(AVAILABLE)
+  quantityOnHand Int                  @default(0) @map("quantity_on_hand")
+  quantityHeld   Int                  @default(0) @map("quantity_held")
+  updatedAt      DateTime             @updatedAt @map("updated_at")
+
+  location  InventoryLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  batch     InventoryBatch    @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  movements StockMovement[]
+
+  @@unique([locationId, batchId, bucket])
+  @@index([batchId])
+  @@map("stock_balances")
+}
+
+model StockMovement {
+  id           String   @id @default(uuid()) @db.Uuid
+  balanceId    String   @map("balance_id") @db.Uuid
+  actorUserId  String?  @map("actor_user_id") @db.Uuid
+  eventKey     String   @unique @map("event_key") @db.VarChar(150)
+  deltaOnHand  Int      @map("delta_on_hand")
+  deltaHeld    Int      @map("delta_held")
+  operationKey String   @map("operation_key") @db.VarChar(150)
+  onHandBefore Int      @map("on_hand_before")
+  onHandAfter  Int      @map("on_hand_after")
+  heldBefore   Int      @map("held_before")
+  heldAfter    Int      @map("held_after")
+  reason       String   @db.VarChar(100)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  balance            StockBalance             @relation(fields: [balanceId], references: [id], onDelete: Restrict)
+  actor              User?                    @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  transferAcceptance StockTransferAcceptance?
+
+  operation InventoryOperation @relation(fields: [operationKey], references: [operationKey], onDelete: Restrict)
+
+  @@index([operationKey])
+  @@index([balanceId, createdAt])
+  @@index([actorUserId])
+  @@map("stock_movements")
+}
+
+enum StockTransferStatus {
+  DRAFT
+  PREPARED
+  IN_TRANSIT
+  RECEIVED
+  VERIFIED
+  COMPLETED
+  CANCELLED
+  REJECTED
+}
+
+model StockTransfer {
+  id             String              @id @default(uuid()) @db.Uuid
+  referenceCode  String              @unique @map("reference_code") @db.VarChar(64)
+  warehouseId    String              @map("warehouse_id") @db.Uuid
+  pushcartId     String              @map("pushcart_id") @db.Uuid
+  createdById    String              @map("created_by_id") @db.Uuid
+  status         StockTransferStatus @default(DRAFT)
+  dispatchedById String?             @map("dispatched_by_id") @db.Uuid
+  dispatchedAt   DateTime?           @map("dispatched_at")
+  receivedById   String?             @map("received_by_id") @db.Uuid
+  receivedAt     DateTime?           @map("received_at")
+  verifiedById   String?             @map("verified_by_id") @db.Uuid
+  verifiedAt     DateTime?           @map("verified_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+
+  warehouse    Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  pushcart     Pushcart            @relation(fields: [pushcartId], references: [id], onDelete: Restrict)
+  createdBy    User                @relation("TransferCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  dispatchedBy User?               @relation("TransferDispatcher", fields: [dispatchedById], references: [id], onDelete: Restrict)
+  receivedBy   User?               @relation("TransferReceiver", fields: [receivedById], references: [id], onDelete: Restrict)
+  verifiedBy   User?               @relation("TransferVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  items        StockTransferItem[]
+
+  @@index([warehouseId, status])
+  @@index([pushcartId, status])
+  @@index([createdById])
+  @@map("stock_transfers")
+}
+
+model StockTransferItem {
+  id                 String  @id @default(uuid()) @db.Uuid
+  transferId         String  @map("transfer_id") @db.Uuid
+  batchId            String  @map("batch_id") @db.Uuid
+  preparedQuantity   Int     @map("prepared_quantity")
+  dispatchedQuantity Int?    @map("dispatched_quantity")
+  receivedQuantity   Int?    @map("received_quantity")
+  verifiedQuantity   Int?    @map("verified_quantity")
+  discrepancyReason  String? @map("discrepancy_reason") @db.VarChar(500)
+
+  transfer    StockTransfer             @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  batch       InventoryBatch            @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  resolutions StockTransferResolution[]
+  acceptance  StockTransferAcceptance?
+
+  @@unique([transferId, batchId])
+  @@index([batchId])
+  @@map("stock_transfer_items")
+}
+
+enum StockTransferResolutionType {
+  RETURNED_TO_SOURCE
+  APPROVED_DISCREPANCY
+}
+
+enum StockTransferResolutionStatus {
+  PENDING
+  APPROVED
+  SETTLED
+  REJECTED
+}
+
+model StockTransferResolution {
+  id                     String                        @id @default(uuid()) @db.Uuid
+  transferItemId         String                        @map("transfer_item_id") @db.Uuid
+  resolutionType         StockTransferResolutionType   @map("resolution_type")
+  status                 StockTransferResolutionStatus @default(PENDING)
+  quantity               Int
+  reason                 String                        @db.VarChar(500)
+  requestedById          String                        @map("requested_by_id") @db.Uuid
+  approvedById           String?                       @map("approved_by_id") @db.Uuid
+  approvedAt             DateTime?                     @map("approved_at")
+  rejectedById           String?                       @map("rejected_by_id") @db.Uuid
+  rejectedAt             DateTime?                     @map("rejected_at")
+  rejectionReason        String?                       @map("rejection_reason") @db.VarChar(500)
+  requestKey             String                        @unique @map("request_key") @db.VarChar(150)
+  settlementOperationKey String?                       @unique @map("settlement_operation_key") @db.VarChar(150)
+  createdAt              DateTime                      @default(now()) @map("created_at")
+  settledAt              DateTime?                     @map("settled_at")
+
+  transferItem StockTransferItem @relation(fields: [transferItemId], references: [id], onDelete: Restrict)
+  requestedBy  User              @relation("TransferResolutionRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  approvedBy   User?             @relation("TransferResolutionApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  rejectedBy   User?             @relation("TransferResolutionRejector", fields: [rejectedById], references: [id], onDelete: Restrict)
+
+  settlementOperation InventoryOperation? @relation("ResolutionSettlementOperation", fields: [settlementOperationKey], references: [operationKey], onDelete: Restrict)
+
+  @@index([transferItemId, status])
+  @@index([approvedById])
+  @@map("stock_transfer_resolutions")
+}
+
+model StockTransferAcceptance {
+  id              String   @id @default(uuid()) @db.Uuid
+  transferItemId  String   @unique @map("transfer_item_id") @db.Uuid
+  quantity        Int
+  operationKey    String   @map("operation_key") @db.VarChar(150)
+  stockMovementId String   @unique @map("stock_movement_id") @db.Uuid
+  settledById     String   @map("settled_by_id") @db.Uuid
+  settledAt       DateTime @default(now()) @map("settled_at")
+
+  transferItem  StockTransferItem @relation(fields: [transferItemId], references: [id], onDelete: Restrict)
+  stockMovement StockMovement     @relation(fields: [stockMovementId], references: [id], onDelete: Restrict)
+  settledBy     User              @relation("TransferAcceptanceSettler", fields: [settledById], references: [id], onDelete: Restrict)
+
+  operation InventoryOperation @relation("TransferAcceptanceOperation", fields: [operationKey], references: [operationKey], onDelete: Restrict)
+
+  @@index([settledById])
+  @@index([operationKey])
+  @@map("stock_transfer_acceptances")
+}
+
+enum InventoryStockBucket {
+  AVAILABLE
+  QUARANTINED
+}
+
+enum InventoryOperationType {
+  STOCK_RECEIPT
+  STOCK_ADJUSTMENT
+  TRANSFER_PREPARATION
+  TRANSFER_DISPATCH
+  TRANSFER_ACCEPTANCE
+  TRANSFER_RETURN
+  DISCREPANCY_SETTLEMENT
+  QUARANTINE_RELEASE
+}
+
+model InventoryOperation {
+  operationKey  String                 @id @map("operation_key") @db.VarChar(150)
+  operationType InventoryOperationType @map("operation_type")
+  scopeKey      String                 @map("scope_key") @db.VarChar(150)
+  requestHash   String                 @map("request_hash") @db.VarChar(64)
+  actorUserId   String?                @map("actor_user_id") @db.Uuid
+  result        Json?
+  completedAt   DateTime               @default(now()) @map("completed_at")
+
+  actor User? @relation("InventoryOperationActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  movements          StockMovement[]
+  settledResolutions StockTransferResolution[] @relation("ResolutionSettlementOperation")
+
+  transferAcceptances StockTransferAcceptance[] @relation("TransferAcceptanceOperation")
+
+  @@index([operationType, scopeKey])
+  @@index([actorUserId])
+  @@map("inventory_operations")
+}
+
+enum InventoryPermissionAction {
+  STOCK_ADJUSTMENT
+  TRANSFER_DISPATCH
+  TRANSFER_RECEIPT
+  TRANSFER_VERIFICATION
+  DISCREPANCY_SETTLEMENT
+  QUARANTINE_RELEASE
+}
+
+model InventoryPermissionGrant {
+  id          String                    @id @default(uuid()) @db.Uuid
+  userId      String                    @map("user_id") @db.Uuid
+  action      InventoryPermissionAction
+  locationId  String                    @map("location_id") @db.Uuid
+  grantedById String                    @map("granted_by_id") @db.Uuid
+  grantedAt   DateTime                  @default(now()) @map("granted_at")
+  expiresAt   DateTime?                 @map("expires_at")
+  revokedAt   DateTime?                 @map("revoked_at")
+  reason      String                    @db.VarChar(500)
+
+  user      User              @relation("PermissionGrantee", fields: [userId], references: [id], onDelete: Restrict)
+  grantedBy User              @relation("PermissionGrantIssuer", fields: [grantedById], references: [id], onDelete: Restrict)
+  location  InventoryLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+
+  @@index([userId, action, locationId])
+  @@index([locationId, action])
+  @@index([grantedById])
+  @@map("inventory_permission_grants")
+}
+
+model RiderPushcartAssignment {
+  id           String    @id @default(uuid()) @db.Uuid
+  riderUserId  String    @map("rider_user_id") @db.Uuid
+  pushcartId   String    @map("pushcart_id") @db.Uuid
+  assignedById String    @map("assigned_by_id") @db.Uuid
+  startsAt     DateTime  @map("starts_at")
+  endsAt       DateTime? @map("ends_at")
+  revokedAt    DateTime? @map("revoked_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  rider      User     @relation("AssignedRider", fields: [riderUserId], references: [id], onDelete: Restrict)
+  assignedBy User     @relation("RiderAssignmentIssuer", fields: [assignedById], references: [id], onDelete: Restrict)
+  pushcart   Pushcart @relation(fields: [pushcartId], references: [id], onDelete: Restrict)
+
+  @@index([riderUserId, startsAt])
+  @@index([pushcartId, startsAt])
+  @@index([assignedById])
+  @@map("rider_pushcart_assignments")
+}
+
+model WarehouseStaffAssignment {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  warehouseId  String    @map("warehouse_id") @db.Uuid
+  assignedById String    @map("assigned_by_id") @db.Uuid
+  startsAt     DateTime  @map("starts_at")
+  endsAt       DateTime? @map("ends_at")
+  revokedAt    DateTime? @map("revoked_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  user       User      @relation("AssignedWarehouseStaff", fields: [userId], references: [id], onDelete: Restrict)
+  assignedBy User      @relation("WarehouseAssignmentIssuer", fields: [assignedById], references: [id], onDelete: Restrict)
+  warehouse  Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@index([userId, warehouseId, startsAt])
+  @@index([warehouseId, startsAt])
+  @@index([assignedById])
+  @@map("warehouse_staff_assignments")
 }
