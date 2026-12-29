@@ -1,4 +1,9 @@
 import {
+  ApproveRefillRequestDto,
+  CreateRefillRequestDto,
+  RejectRefillRequestDto,
+} from './dto/refill-request.dto';
+import {
   Body,
   Controller,
   Get,
@@ -394,6 +399,119 @@ export class InventoryController {
         data: await this.inventory.revokeWarehouseAssignment(
           request.staff!.userId,
           id,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
+  }
+
+  @Get('refill-requests')
+  @ApiOperation({ summary: 'List live refill and tomorrow stock requests' })
+  async listRefillRequests(
+    @Req() request: AuthenticatedRequest,
+    @Query('kind') kind?: string,
+  ) {
+    try {
+      return await this.inventory.listRefillRequests(
+        request.staff!.userId,
+        kind,
+      );
+    } catch (error) {
+      mapInventoryError(error);
+    }
+  }
+
+  @Post('refill-requests')
+  @ApiOperation({ summary: 'Create refill or tomorrow stock request (Rider)' })
+  async createRefillRequest(
+    @Req() request: AuthenticatedRequest,
+    @Body() dto: CreateRefillRequestDto,
+  ) {
+    try {
+      return {
+        data: await this.inventory.createRefillRequest(
+          request.staff!.userId,
+          dto,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
+  }
+
+  @Post('refill-requests/:id/approve')
+  @ApiOperation({ summary: 'Approve request (prepare + dispatch refill)' })
+  async approveRefillRequest(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ApproveRefillRequestDto,
+  ) {
+    try {
+      return {
+        data: await this.inventory.approveRefillRequest(
+          request.staff!.userId,
+          id,
+          dto,
+          this.transfers,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
+  }
+
+  @Post('refill-requests/:id/reject')
+  @ApiOperation({ summary: 'Reject pending request (Checker)' })
+  async rejectRefillRequest(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: RejectRefillRequestDto,
+  ) {
+    try {
+      return {
+        data: await this.inventory.rejectRefillRequest(
+          request.staff!.userId,
+          id,
+          dto,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
+  }
+
+  @Post('refill-requests/:id/receive')
+  @ApiOperation({ summary: 'Confirm receipt of dispatched refill (Rider)' })
+  async receiveRefillRequest(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    try {
+      return {
+        data: await this.inventory.receiveRefillRequest(
+          request.staff!.userId,
+          id,
+          this.transfers,
+        ),
+      };
+    } catch (error) {
+      mapInventoryError(error);
+    }
+  }
+
+  @Post('refill-requests/:id/complete')
+  @ApiOperation({ summary: 'Verify and settle received refill (Checker)' })
+  async completeRefillRequest(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    try {
+      return {
+        data: await this.inventory.completeRefillRequest(
+          request.staff!.userId,
+          id,
+          this.transfers,
         ),
       };
     } catch (error) {

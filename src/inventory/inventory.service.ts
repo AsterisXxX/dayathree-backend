@@ -1,3 +1,11 @@
+import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
+import type { InventoryTransferService } from './inventory-transfer.service';
+import {
+  ApproveRefillRequestDto,
+  CreateRefillRequestDto,
+  RejectRefillRequestDto,
+} from './dto/refill-request.dto';
 import { Injectable } from '@nestjs/common';
 import { InventoryStockBucket, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -393,5 +401,463 @@ export class InventoryService {
         data: { revokedAt: new Date() },
       });
     });
+  }
+
+  private refillTableReady: Promise<void> | null = null;
+
+  private ensureRefillTable(): Promise<void> {
+    if (!this.refillTableReady) {
+      this.refillTableReady = (async () => {
+        await this.prisma.$executeRawUnsafe(`
+          CREATE TABLE IF NOT EXISTS "refill_requests" (
+            "id" uuid PRIMARY KEY,
+            "kind" varchar(16) NOT NULL CHECK ("kind" IN ('REFILL', 'TOMORROW')),
+            "status" varchar(16) NOT NULL CHECK ("status" IN ('PENDING', 'DISPATCHED', 'RECEIVED', 'COMPLETED', 'APPROVED', 'REJECTED')),
+            "rider_user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE RESTRICT,
+            "pushcart_id" uuid NOT NULL REFERENCES "pushcarts"("id") ON DELETE RESTRICT,
+            "warehouse_id" uuid REFERENCES "warehouses"("id") ON DELETE RESTRICT,
+            "transfer_id" uuid REFERENCES "stock_transfers"("id") ON DELETE SET NULL,
+            "reference_code" varchar(64),
+            "items" jsonb NOT NULL,
+            "handover" varchar(64) NOT NULL DEFAULT 'Rider ambil',
+            "location" varchar(200) NOT NULL DEFAULT 'Taman Suropati',
+            "note" varchar(500),
+            "reject_reason" varchar(500),
+            "created_at" timestamptz NOT NULL DEFAULT now(),
+            "updated_at" timestamptz NOT NULL DEFAULT now()
+          )
+        `);
+        await this.prisma.$executeRawUnsafe(
+          'CREATE INDEX IF NOT EXISTS "idx_refill_requests_status_created" ON "refill_requests" ("status", "created_at" DESC)',
+        );
+      })().catch((err) => {
+        this.refillTableReady = null;
+        throw err;
+      });
+    }
+    return this.refillTableReady;
+  }
+
+  private async getActiveWarehouseForActor(actorUserId: string) {
+    const now = new Date();
+    const assignment = await this.prisma.warehouseStaffAssignment.findFirst({
+      where: {
+        userId: actorUserId,
+        revokedAt: null,
+        startsAt: { lte: now },
+        OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+      },
+      select: { warehouseId: true },
+      orderBy: [{ startsAt: 'desc' }, { id: 'asc' }],
+    });
+    if (!assignment) return null;
+    return this.prisma.warehouse.findFirst({
+      where: { id: assignment.warehouseId, isActive: true },
+      include: { inventoryLocation: true },
+    });
+  }
+
+  private async getActivePushcartForActor(actorUserId: string) {
+    const now = new Date();
+    const assignment = await this.prisma.riderPushcartAssignment.findFirst({
+      where: {
+        riderUserId: actorUserId,
+        revokedAt: null,
+        startsAt: { lte: now },
+        OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+        rider: { isActive: true },
+        pushcart: { isActive: true },
+      },
+      select: {
+        pushcart: {
+          select: { id: true, code: true, name: true },
+        },
+      },
+      orderBy: [{ startsAt: 'desc' }, { id: 'asc' }],
+    });
+    return assignment?.pushcart ?? null;
+  }
+
+  private async resolveRefillItems(
+    rawItems: Array<{ productName: string; quantity: number }>,
+  ) {
+    const products = await this.prisma.product.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true },
+    });
+    const byName = new Map<string, { id: string; name: string }>();
+    for (const prod of products) {
+      byName.set(prod.name.toLowerCase().trim(), prod);
+    }
+    const merged = new Map<
+      string,
+      { productId: string; productName: string; quantity: number }
+    >();
+    for (const line of rawItems) {
+      const prod = byName.get(line.productName.toLowerCase().trim());
+      if (!prod || !Number.isSafeInteger(line.quantity) || line.quantity <= 0) {
+        throw new Error('INVALID_INVENTORY_COMMAND');
+      }
+      const prev = merged.get(prod.id);
+      if (prev) {
+        prev.quantity += line.quantity;
+      } else {
+        merged.set(prod.id, {
+          productId: prod.id,
+          productName: prod.name,
+          quantity: line.quantity,
+        });
+      }
+    }
+    if (merged.size === 0) throw new Error('INVALID_INVENTORY_COMMAND');
+    return Array.from(merged.values());
+  }
+
+  private async fetchRefillRow(id: string) {
+    const rows = await this.prisma.$queryRawUnsafe<Array<Record<string, any>>>(
+      `SELECT
+        r."id",
+        r."kind",
+        r."status",
+        r."rider_user_id" AS "riderUserId",
+        u."full_name" AS "riderName",
+        r."pushcart_id" AS "pushcartId",
+        p."code" AS "pushcartCode",
+        p."name" AS "pushcartName",
+        r."warehouse_id" AS "warehouseId",
+        r."transfer_id" AS "transferId",
+        t."status"::text AS "transferStatus",
+        r."reference_code" AS "referenceCode",
+        r."items",
+        r."handover",
+        r."location",
+        r."note",
+        r."reject_reason" AS "rejectReason",
+        r."created_at" AS "createdAt",
+        r."updated_at" AS "updatedAt"
+      FROM "refill_requests" r
+      JOIN "users" u ON u."id" = r."rider_user_id"
+      JOIN "pushcarts" p ON p."id" = r."pushcart_id"
+      LEFT JOIN "stock_transfers" t ON t."id" = r."transfer_id"
+      WHERE r."id" = $1::uuid`,
+      id,
+    );
+    return rows[0] ?? null;
+  }
+
+  async listRefillRequests(actorUserId: string, kind?: string) {
+    await this.ensureRefillTable();
+    const cleanKind =
+      kind === 'REFILL' || kind === 'TOMORROW' ? kind : undefined;
+    const wh = await this.getActiveWarehouseForActor(actorUserId);
+    const params: any[] = [];
+    const clauses: string[] = [];
+
+    if (wh) {
+      if (cleanKind) {
+        params.push(cleanKind);
+        clauses.push(`r."kind" = $${params.length}`);
+      }
+    } else {
+      const cart = await this.getActivePushcartForActor(actorUserId);
+      if (!cart) throw new Error('INVENTORY_PERMISSION_DENIED');
+      params.push(cart.id);
+      clauses.push(`r."pushcart_id" = $${params.length}::uuid`);
+      if (cleanKind) {
+        params.push(cleanKind);
+        clauses.push(`r."kind" = $${params.length}`);
+      }
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = await this.prisma.$queryRawUnsafe<Array<Record<string, any>>>(
+      `SELECT
+        r."id",
+        r."kind",
+        r."status",
+        r."rider_user_id" AS "riderUserId",
+        u."full_name" AS "riderName",
+        r."pushcart_id" AS "pushcartId",
+        p."code" AS "pushcartCode",
+        p."name" AS "pushcartName",
+        r."warehouse_id" AS "warehouseId",
+        r."transfer_id" AS "transferId",
+        t."status"::text AS "transferStatus",
+        r."reference_code" AS "referenceCode",
+        r."items",
+        r."handover",
+        r."location",
+        r."note",
+        r."reject_reason" AS "rejectReason",
+        r."created_at" AS "createdAt",
+        r."updated_at" AS "updatedAt"
+      FROM "refill_requests" r
+      JOIN "users" u ON u."id" = r."rider_user_id"
+      JOIN "pushcarts" p ON p."id" = r."pushcart_id"
+      LEFT JOIN "stock_transfers" t ON t."id" = r."transfer_id"
+      ${whereSql}
+      ORDER BY r."created_at" DESC
+      LIMIT 100`,
+      ...params,
+    );
+
+    const warehouseStock: Record<string, number> = {};
+    if (wh?.inventoryLocation) {
+      const balances = await this.prisma.stockBalance.findMany({
+        where: {
+          locationId: wh.inventoryLocation.id,
+          bucket: InventoryStockBucket.AVAILABLE,
+          batch: {
+            OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
+          },
+        },
+        select: {
+          quantityOnHand: true,
+          quantityHeld: true,
+          batch: { select: { product: { select: { name: true } } } },
+        },
+      });
+      for (const b of balances) {
+        const name = b.batch.product.name;
+        const avail = Math.max(0, b.quantityOnHand - b.quantityHeld);
+        warehouseStock[name] = (warehouseStock[name] ?? 0) + avail;
+      }
+    }
+
+    return { data: rows, warehouseStock };
+  }
+
+  async createRefillRequest(actorUserId: string, dto: CreateRefillRequestDto) {
+    await this.ensureRefillTable();
+    const cart = await this.getActivePushcartForActor(actorUserId);
+    if (!cart) throw new Error('INVENTORY_PERMISSION_DENIED');
+    const items = await this.resolveRefillItems(dto.items);
+    const id = randomUUID();
+    const location = dto.location?.trim() || 'Taman Suropati';
+
+    await this.prisma.$executeRawUnsafe(
+      `INSERT INTO "refill_requests"
+        ("id", "kind", "status", "rider_user_id", "pushcart_id", "items", "location")
+       VALUES ($1::uuid, $2, 'PENDING', $3::uuid, $4::uuid, $5::jsonb, $6)`,
+      id,
+      dto.kind,
+      actorUserId,
+      cart.id,
+      JSON.stringify(items),
+      location,
+    );
+    return this.fetchRefillRow(id);
+  }
+
+  async approveRefillRequest(
+    actorUserId: string,
+    requestId: string,
+    dto: ApproveRefillRequestDto,
+    transfers: InventoryTransferService,
+  ) {
+    await this.ensureRefillTable();
+    const wh = await this.getActiveWarehouseForActor(actorUserId);
+    if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
+
+    const row = await this.fetchRefillRow(requestId);
+    if (!row) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+    if (row.status !== 'PENDING') {
+      throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+    }
+
+    const items = await this.resolveRefillItems(dto.items);
+    const handover = dto.handover?.trim() || row.handover || 'Rider ambil';
+    const note = dto.note?.trim() || null;
+
+    let transferId: string | null = row.transferId ?? null;
+    let refCode: string =
+      row.referenceCode ??
+      `${row.kind === 'REFILL' ? 'RFL' : 'BSK'}-${requestId.slice(0, 6).toUpperCase()}-${String(Date.now()).slice(-4)}`;
+
+    if (!transferId) {
+      const prep = await transfers.prepare(actorUserId, {
+        operationKey: `refill-prep-${requestId}`,
+        referenceCode: refCode,
+        warehouseId: wh.id,
+        pushcartId: row.pushcartId,
+        items: items.map((x) => ({
+          productId: x.productId,
+          quantity: x.quantity,
+        })),
+      });
+      transferId = prep.transfer.id;
+      await this.prisma.$executeRawUnsafe(
+        `UPDATE "refill_requests"
+         SET "warehouse_id" = $1::uuid,
+             "transfer_id" = $2::uuid,
+             "reference_code" = $3,
+             "items" = $4::jsonb,
+             "handover" = $5,
+             "note" = $6,
+             "updated_at" = now()
+         WHERE "id" = $7::uuid`,
+        wh.id,
+        transferId,
+        refCode,
+        JSON.stringify(items),
+        handover,
+        note,
+        requestId,
+      );
+    }
+
+    let nextStatus = 'APPROVED';
+    if (row.kind === 'REFILL') {
+      await transfers.dispatch(
+        actorUserId,
+        transferId,
+        `refill-disp-${requestId}`,
+      );
+      nextStatus = 'DISPATCHED';
+    }
+
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE "refill_requests"
+       SET "status" = $1, "updated_at" = now()
+       WHERE "id" = $2::uuid`,
+      nextStatus,
+      requestId,
+    );
+    return this.fetchRefillRow(requestId);
+  }
+
+  async rejectRefillRequest(
+    actorUserId: string,
+    requestId: string,
+    dto: RejectRefillRequestDto,
+  ) {
+    await this.ensureRefillTable();
+    const wh = await this.getActiveWarehouseForActor(actorUserId);
+    if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
+
+    const row = await this.fetchRefillRow(requestId);
+    if (!row) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+    if (row.status !== 'PENDING') {
+      throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+    }
+
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE "refill_requests"
+       SET "status" = 'REJECTED',
+           "warehouse_id" = $1::uuid,
+           "reject_reason" = $2,
+           "updated_at" = now()
+       WHERE "id" = $3::uuid`,
+      wh.id,
+      dto.reason?.trim() || 'Ditolak Checker',
+      requestId,
+    );
+    return this.fetchRefillRow(requestId);
+  }
+
+  async receiveRefillRequest(
+    actorUserId: string,
+    requestId: string,
+    transfers: InventoryTransferService,
+  ) {
+    await this.ensureRefillTable();
+    const cart = await this.getActivePushcartForActor(actorUserId);
+    if (!cart) throw new Error('INVENTORY_PERMISSION_DENIED');
+
+    const row = await this.fetchRefillRow(requestId);
+    if (!row) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+    if (row.pushcartId !== cart.id) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
+    if (row.status !== 'DISPATCHED' || !row.transferId) {
+      throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+    }
+
+    const transfer = await this.prisma.stockTransfer.findUnique({
+      where: { id: row.transferId },
+      include: { items: true },
+    });
+    if (!transfer) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+
+    if (transfer.status === 'IN_TRANSIT') {
+      await transfers.receive(
+        actorUserId,
+        row.transferId,
+        transfer.items.map((item) => ({
+          itemId: item.id,
+          quantity: item.preparedQuantity,
+        })),
+      );
+    } else if (transfer.status !== 'RECEIVED') {
+      throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+    }
+
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE "refill_requests"
+       SET "status" = 'RECEIVED', "updated_at" = now()
+       WHERE "id" = $1::uuid`,
+      requestId,
+    );
+    return this.fetchRefillRow(requestId);
+  }
+
+  async completeRefillRequest(
+    actorUserId: string,
+    requestId: string,
+    transfers: InventoryTransferService,
+  ) {
+    await this.ensureRefillTable();
+    const wh = await this.getActiveWarehouseForActor(actorUserId);
+    if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
+
+    const row = await this.fetchRefillRow(requestId);
+    if (!row || !row.transferId) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+    if (row.status === 'COMPLETED') return row;
+
+    let transfer = await this.prisma.stockTransfer.findUnique({
+      where: { id: row.transferId },
+      include: { items: true },
+    });
+    if (!transfer) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+
+    if (transfer.status === 'IN_TRANSIT') {
+      throw new ConflictException(
+        'Menunggu Rider mengonfirmasi penerimaan terlebih dahulu',
+      );
+    }
+
+    if (transfer.status === 'RECEIVED') {
+      await transfers.verify(
+        actorUserId,
+        row.transferId,
+        transfer.items.map((item) => {
+          const rawQty = (item as unknown as Record<string, unknown>)['receivedQuantity'];
+          const qty = typeof rawQty === 'number' ? rawQty : item.preparedQuantity;
+          return { itemId: item.id, quantity: qty };
+        }),
+      );
+      transfer = await this.prisma.stockTransfer.findUnique({
+        where: { id: row.transferId },
+        include: { items: true },
+      });
+    }
+
+    if (transfer && transfer.status === 'VERIFIED') {
+      await transfers.settle(
+        actorUserId,
+        row.transferId,
+        `refill-settle-${requestId}`,
+      );
+    } else if (!transfer || transfer.status !== 'COMPLETED') {
+      throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+    }
+
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE "refill_requests"
+       SET "status" = 'COMPLETED', "updated_at" = now()
+       WHERE "id" = $1::uuid`,
+      requestId,
+    );
+    return this.fetchRefillRow(requestId);
   }
 }
