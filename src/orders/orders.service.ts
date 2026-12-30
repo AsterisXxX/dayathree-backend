@@ -19,6 +19,8 @@ const COUPON_RULES: Record<
 export class OrdersService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private readonly idempotencyCache = new Map<string, { order: unknown; expiresAt: number }>();
+
   private computeDiscount(subtotal: number, rawCode?: string): {
     couponCode: string | null;
     discount: number;
@@ -44,7 +46,20 @@ export class OrdersService {
     return `KK-${y}${m}${d}-${rand}`;
   }
 
-  async createOrder(customerId: string, dto: CreateOrderDto) {
+  async createOrder(
+    customerId: string,
+    dto: CreateOrderDto,
+    idempotencyKey?: string,
+  ) {
+    const cleanKey = idempotencyKey?.trim();
+    const cacheKey = cleanKey ? `${customerId}:${cleanKey}` : null;
+    if (cacheKey) {
+      const now = Date.now();
+      const cached = this.idempotencyCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        return { order: cached.order };
+      }
+    }
     const pointName = dto.pointName?.trim();
     const pointAddress = dto.pointAddress?.trim();
 
@@ -155,6 +170,13 @@ export class OrdersService {
         items: true,
       },
     });
+
+    if (cacheKey) {
+      this.idempotencyCache.set(cacheKey, {
+        order,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+    }
 
     return { order };
   }

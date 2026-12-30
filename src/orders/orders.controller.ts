@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Headers,
   Get,
   Param,
   ParseUUIDPipe,
@@ -24,8 +25,13 @@ export class OrdersController {
   create(
     @Req() req: AuthenticatedCustomerRequest,
     @Body() dto: CreateOrderDto,
+    @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
-    return this.ordersService.createOrder(req.customer!.customerId, dto);
+    return this.ordersService.createOrder(
+      req.customer!.customerId,
+      dto,
+      idempotencyKey?.trim(),
+    );
   }
 
   @Get('my')

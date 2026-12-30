@@ -73,7 +73,7 @@ export class KuyBarengService {
       paid: boolean;
       joinedAt: Date;
     }>;
-  }) {
+  }): Record<string, unknown> {
     const members = room.members.map((m) => {
       const items = this.parseItems(m.itemsJson);
       const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
@@ -228,14 +228,6 @@ export class KuyBarengService {
       throw new BadRequestException('SKU menu dan jumlah item harus valid');
     }
 
-    const room = await this.prisma.kuyBarengRoom.findUnique({
-      where: { roomCode: code },
-    });
-
-    if (!room) {
-      throw new NotFoundException('Ruang Kuy Bareng tidak ditemukan');
-    }
-
     const product = await this.prisma.product.findFirst({
       where: { sku, isActive: true },
     });
@@ -247,55 +239,70 @@ export class KuyBarengService {
     const displayName =
       customer.fullName?.trim() || customer.email.split('@')[0] || 'Peserta';
 
-    const existingMember = await this.prisma.kuyBarengMember.findUnique({
-      where: {
-        roomId_customerId: {
-          roomId: room.id,
-          customerId: customer.customerId,
+    await this.prisma.$transaction(async (tx) => {
+      const lockedRooms = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "kuy_bareng_rooms"
+        WHERE "room_code" = ${code}
+        FOR UPDATE
+      `;
+
+      if (!Array.isArray(lockedRooms) || lockedRooms.length === 0) {
+        throw new NotFoundException('Ruang Kuy Bareng tidak ditemukan');
+      }
+
+      const roomId = lockedRooms[0].id;
+
+      const existingMember = await tx.kuyBarengMember.findUnique({
+        where: {
+          roomId_customerId: {
+            roomId,
+            customerId: customer.customerId,
+          },
         },
-      },
-    });
+      });
 
-    const currentItems = this.parseItems(existingMember?.itemsJson);
-    const mergedMap = new Map<string, RoomItemEntry>();
-    for (const item of currentItems) {
-      mergedMap.set(item.sku, { ...item });
-    }
+      const currentItems = this.parseItems(existingMember?.itemsJson);
+      const mergedMap = new Map<string, RoomItemEntry>();
+      for (const item of currentItems) {
+        mergedMap.set(item.sku, { ...item });
+      }
 
-    const prev = mergedMap.get(product.sku);
-    const nextQty = (prev?.qty ?? 0) + qty;
-    mergedMap.set(product.sku, {
-      sku: product.sku,
-      name: product.name,
-      qty: nextQty,
-      unitPrice: product.price,
-      lineTotal: product.price * nextQty,
-    });
+      const prev = mergedMap.get(product.sku);
+      const nextQty = (prev?.qty ?? 0) + qty;
+      mergedMap.set(product.sku, {
+        sku: product.sku,
+        name: product.name,
+        qty: nextQty,
+        unitPrice: product.price,
+        lineTotal: product.price * nextQty,
+      });
 
-    const nextItems = Array.from(mergedMap.values());
-    const subtotal = nextItems.reduce((sum, item) => sum + item.lineTotal, 0);
+      const nextItems = Array.from(mergedMap.values());
+      const subtotal = nextItems.reduce((sum, item) => sum + item.lineTotal, 0);
 
-    await this.prisma.kuyBarengMember.upsert({
-      where: {
-        roomId_customerId: {
-          roomId: room.id,
-          customerId: customer.customerId,
+      await tx.kuyBarengMember.upsert({
+        where: {
+          roomId_customerId: {
+            roomId,
+            customerId: customer.customerId,
+          },
         },
-      },
-      update: {
-        displayName,
-        itemsJson: nextItems as unknown as object[],
-        subtotal,
-      },
-      create: {
-        roomId: room.id,
-        customerId: customer.customerId,
-        displayName,
-        isHost: room.hostCustomerId === customer.customerId,
-        itemsJson: nextItems as unknown as object[],
-        subtotal,
-        paid: false,
-      },
+        update: {
+          displayName,
+          itemsJson: nextItems as unknown as object[],
+          subtotal,
+        },
+        create: {
+          roomId,
+          customerId: customer.customerId,
+          displayName,
+          isHost: false,
+          itemsJson: nextItems as unknown as object[],
+          subtotal,
+          paid: false,
+        },
+      });
     });
 
     return this.getRoomByCode(code);

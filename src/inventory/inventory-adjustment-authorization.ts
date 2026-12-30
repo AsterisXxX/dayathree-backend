@@ -106,6 +106,7 @@ export async function assertStockAdjustmentAuthorized(
     throw new Error('INVENTORY_PERMISSION_DENIED');
   }
 
+  const effectiveIso = effectiveAt.toISOString();
   const lockedGrants = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id"
     FROM "inventory_permission_grants"
@@ -114,10 +115,10 @@ export async function assertStockAdjustmentAuthorized(
       AND "action" = 'STOCK_ADJUSTMENT'::"InventoryPermissionAction"
       AND "location_id" = ${locationId}::uuid
       AND "revoked_at" IS NULL
-      AND "granted_at" <= ${effectiveAt}
+      AND "granted_at" <= (${effectiveIso}::timestamptz AT TIME ZONE 'UTC')
       AND (
         "expires_at" IS NULL
-        OR "expires_at" > ${effectiveAt}
+        OR "expires_at" > (${effectiveIso}::timestamptz AT TIME ZONE 'UTC')
       )
     FOR SHARE
   `;
@@ -156,10 +157,10 @@ export async function assertStockAdjustmentAuthorized(
       AND "user_id" = ${actorUserId}::uuid
       AND "warehouse_id" = ${location.warehouseId}::uuid
       AND "revoked_at" IS NULL
-      AND "starts_at" <= ${effectiveAt}
+      AND "starts_at" <= (${effectiveIso}::timestamptz AT TIME ZONE 'UTC')
       AND (
         "ends_at" IS NULL
-        OR "ends_at" > ${effectiveAt}
+        OR "ends_at" > (${effectiveIso}::timestamptz AT TIME ZONE 'UTC')
       )
     FOR SHARE
   `;
