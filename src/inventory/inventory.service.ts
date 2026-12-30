@@ -650,7 +650,7 @@ export class InventoryService {
     let transferId: string | null = row.transferId ?? null;
     let refCode: string =
       row.referenceCode ??
-      `${row.kind === 'REFILL' ? 'RFL' : 'BSK'}-${requestId.slice(0, 6).toUpperCase()}-${String(Date.now()).slice(-4)}`;
+      `${row.kind === 'REFILL' ? 'RFL' : 'BSK'}-${requestId.replace(/-/g, '').toUpperCase()}`;
 
     if (!transferId) {
       const prep = await transfers.prepare(actorUserId, {
