@@ -508,7 +508,6 @@ export class InventoryService {
   }
 
   async listRefillRequests(actorUserId: string, kind?: string) {
-
     const cleanKind =
       kind === 'REFILL' || kind === 'TOMORROW' ? kind : undefined;
     const wh = await this.getActiveWarehouseForActor(actorUserId);
@@ -572,7 +571,6 @@ export class InventoryService {
   }
 
   async createRefillRequest(actorUserId: string, dto: CreateRefillRequestDto) {
-
     const items = await this.resolveRefillItems(dto.items);
     const id = randomUUID();
     const location = dto.location?.trim() || 'Taman Suropati';
@@ -633,24 +631,91 @@ export class InventoryService {
     dto: ApproveRefillRequestDto,
     transfers: InventoryTransferService,
   ) {
-
     const wh = await this.getActiveWarehouseForActor(actorUserId);
     if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
 
     const row = await this.fetchRefillRow(requestId);
     if (!row) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
-    if (row.status !== 'PENDING') {
+
+    if (!['PENDING', 'APPROVED', 'DISPATCHED'].includes(row.status)) {
       throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
     }
 
-    const items = await this.resolveRefillItems(dto.items);
-    const handover = dto.handover?.trim() || row.handover || 'Rider ambil';
-    const note = dto.note?.trim() || null;
+    if (row.status !== 'PENDING' && row.warehouseId !== wh.id) {
+      throw new Error('INVENTORY_PERMISSION_DENIED');
+    }
 
-    let transferId: string | null = row.transferId ?? null;
-    let refCode: string =
+    const refCode =
       row.referenceCode ??
       `${row.kind === 'REFILL' ? 'RFL' : 'BSK'}-${requestId.replace(/-/g, '').toUpperCase()}`;
+
+    const canonical = (
+      values: Array<{ productName: string; quantity: number }>,
+    ) => {
+      const merged = new Map<string, number>();
+      for (const item of values) {
+        const name = item.productName.toLowerCase().trim();
+        const total = (merged.get(name) ?? 0) + item.quantity;
+        if (!name || !Number.isSafeInteger(total) || total <= 0) {
+          throw new Error('INVALID_INVENTORY_COMMAND');
+        }
+        merged.set(name, total);
+      }
+      return [...merged.entries()].sort(([a], [b]) => a.localeCompare(b));
+    };
+
+    const incoming = canonical(dto.items);
+    let items: Array<{
+      productId: string;
+      productName: string;
+      quantity: number;
+    }>;
+
+    if (row.status === 'PENDING') {
+      items = (await this.resolveRefillItems(dto.items)).sort((a, b) =>
+        a.productId.localeCompare(b.productId),
+      );
+
+      const result = await this.prisma.refillRequest.updateMany({
+        where: { id: requestId, status: 'PENDING' },
+        data: {
+          status: 'APPROVED',
+          warehouseId: wh.id,
+          referenceCode: refCode,
+          items,
+          handover: dto.handover?.trim() || 'Rider ambil',
+          note: dto.note?.trim() || null,
+          updatedAt: new Date(),
+        },
+      });
+
+      if (result.count !== 1) {
+        throw new ConflictException('REFILL_DECISION_CHANGED_RETRY');
+      }
+    } else {
+      items = row.items as typeof items;
+
+      if (
+        !Array.isArray(items) ||
+        JSON.stringify(incoming) !== JSON.stringify(canonical(items))
+      ) {
+        throw new ConflictException('REFILL_APPROVAL_PAYLOAD_CHANGED');
+      }
+
+      if (dto.handover && dto.handover.trim() !== row.handover) {
+        throw new ConflictException('REFILL_APPROVAL_PAYLOAD_CHANGED');
+      }
+
+      if (dto.note !== undefined && (dto.note.trim() || null) !== row.note) {
+        throw new ConflictException('REFILL_APPROVAL_PAYLOAD_CHANGED');
+      }
+    }
+
+    if (row.status === 'DISPATCHED') {
+      return row;
+    }
+
+    let transferId: string | null = row.transferId ?? null;
 
     if (!transferId) {
       const prep = await transfers.prepare(actorUserId, {
@@ -663,44 +728,62 @@ export class InventoryService {
           quantity: x.quantity,
         })),
       });
+
       transferId = prep.transfer.id;
-      await this.prisma.$executeRawUnsafe(
-        `UPDATE "refill_requests"
-         SET "warehouse_id" = $1::uuid,
-             "transfer_id" = $2::uuid,
-             "reference_code" = $3,
-             "items" = $4::jsonb,
-             "handover" = $5,
-             "note" = $6,
-             "updated_at" = now()
-         WHERE "id" = $7::uuid`,
-        wh.id,
-        transferId,
-        refCode,
-        JSON.stringify(items),
-        handover,
-        note,
-        requestId,
-      );
+
+      const linked = await this.prisma.refillRequest.updateMany({
+        where: {
+          id: requestId,
+          status: 'APPROVED',
+          warehouseId: wh.id,
+          transferId: null,
+        },
+        data: {
+          transferId,
+          updatedAt: new Date(),
+        },
+      });
+
+      if (linked.count !== 1) {
+        const current = await this.fetchRefillRow(requestId);
+        if (current?.transferId !== transferId) {
+          throw new ConflictException('REFILL_TRANSFER_LINK_CONFLICT');
+        }
+      }
     }
 
-    let nextStatus = 'APPROVED';
-    if (row.kind === 'REFILL') {
-      await transfers.dispatch(
-        actorUserId,
-        transferId,
-        `refill-disp-${requestId}`,
-      );
-      nextStatus = 'DISPATCHED';
+    if (row.kind === 'TOMORROW') {
+      return this.fetchRefillRow(requestId);
     }
 
-    await this.prisma.$executeRawUnsafe(
-      `UPDATE "refill_requests"
-       SET "status" = $1, "updated_at" = now()
-       WHERE "id" = $2::uuid`,
-      nextStatus,
-      requestId,
+    await transfers.dispatch(
+      actorUserId,
+      transferId,
+      `refill-disp-${requestId}`,
     );
+
+    const updated = await this.prisma.refillRequest.updateMany({
+      where: {
+        id: requestId,
+        status: 'APPROVED',
+        transferId,
+      },
+      data: {
+        status: 'DISPATCHED',
+        updatedAt: new Date(),
+      },
+    });
+
+    if (updated.count !== 1) {
+      const current = await this.fetchRefillRow(requestId);
+      if (
+        current?.status !== 'DISPATCHED' ||
+        current.transferId !== transferId
+      ) {
+        throw new ConflictException('REFILL_STATUS_CONFLICT');
+      }
+    }
+
     return this.fetchRefillRow(requestId);
   }
 
@@ -709,27 +792,25 @@ export class InventoryService {
     requestId: string,
     dto: RejectRefillRequestDto,
   ) {
-
     const wh = await this.getActiveWarehouseForActor(actorUserId);
     if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
 
-    const row = await this.fetchRefillRow(requestId);
-    if (!row) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
-    if (row.status !== 'PENDING') {
-      throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+    const result = await this.prisma.refillRequest.updateMany({
+      where: { id: requestId, status: 'PENDING' },
+      data: {
+        status: 'REJECTED',
+        warehouseId: wh.id,
+        rejectReason: dto.reason?.trim() || 'Ditolak Checker',
+        updatedAt: new Date(),
+      },
+    });
+
+    if (result.count !== 1) {
+      const current = await this.fetchRefillRow(requestId);
+      if (!current) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+      throw new ConflictException('REFILL_DECISION_ALREADY_TAKEN');
     }
 
-    await this.prisma.$executeRawUnsafe(
-      `UPDATE "refill_requests"
-       SET "status" = 'REJECTED',
-           "warehouse_id" = $1::uuid,
-           "reject_reason" = $2,
-           "updated_at" = now()
-       WHERE "id" = $3::uuid`,
-      wh.id,
-      dto.reason?.trim() || 'Ditolak Checker',
-      requestId,
-    );
     return this.fetchRefillRow(requestId);
   }
 
@@ -738,7 +819,6 @@ export class InventoryService {
     requestId: string,
     transfers: InventoryTransferService,
   ) {
-
     const cart = await this.getActivePushcartForActor(actorUserId);
     if (!cart) throw new Error('INVENTORY_PERMISSION_DENIED');
 
@@ -784,12 +864,12 @@ export class InventoryService {
     requestId: string,
     transfers: InventoryTransferService,
   ) {
-
     const wh = await this.getActiveWarehouseForActor(actorUserId);
     if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
 
     const row = await this.fetchRefillRow(requestId);
-    if (!row || !row.transferId) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
+    if (!row || !row.transferId)
+      throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
     if (row.status === 'COMPLETED') return row;
 
     let transfer = await this.prisma.stockTransfer.findUnique({
@@ -809,8 +889,11 @@ export class InventoryService {
         actorUserId,
         row.transferId,
         transfer.items.map((item) => {
-          const rawQty = (item as unknown as Record<string, unknown>)['receivedQuantity'];
-          const qty = typeof rawQty === 'number' ? rawQty : item.preparedQuantity;
+          const rawQty = (item as unknown as Record<string, unknown>)[
+            'receivedQuantity'
+          ];
+          const qty =
+            typeof rawQty === 'number' ? rawQty : item.preparedQuantity;
           return { itemId: item.id, quantity: qty };
         }),
       );
