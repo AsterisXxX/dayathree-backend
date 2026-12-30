@@ -486,6 +486,8 @@ model Customer {
   updatedAt    DateTime          @updatedAt @map("updated_at")
   sessions     CustomerSession[]
   orders       CustomerOrder[]
+  hostedRooms  KuyBarengRoom[]  @relation("KuyBarengHost")
+  roomMembers  KuyBarengMember[]
 
   @@map("customers")
 }
@@ -501,4 +503,41 @@ model CustomerSession {
 
   @@index([customerId])
   @@map("customer_sessions")
+}
+
+model KuyBarengRoom {
+  id             String            @id @default(uuid()) @db.Uuid
+  roomCode       String            @unique @map("room_code") @db.VarChar(16)
+  hostCustomerId String            @map("host_customer_id") @db.Uuid
+  pointName      String            @map("point_name") @db.VarChar(150)
+  gerobakNo      String?           @map("gerobak_no") @db.VarChar(24)
+  status         String            @default("OPEN") @db.VarChar(24)
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  hostCustomer Customer          @relation("KuyBarengHost", fields: [hostCustomerId], references: [id], onDelete: Cascade)
+  members      KuyBarengMember[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("kuy_bareng_rooms")
+}
+
+model KuyBarengMember {
+  id         String        @id @default(uuid()) @db.Uuid
+  roomId     String        @map("room_id") @db.Uuid
+  customerId String        @map("customer_id") @db.Uuid
+  displayName String       @map("display_name") @db.VarChar(150)
+  isHost     Boolean       @default(false) @map("is_host")
+  itemsJson  Json          @map("items_json")
+  subtotal   Int           @default(0)
+  paid       Boolean       @default(false)
+  joinedAt   DateTime      @default(now()) @map("joined_at")
+  updatedAt  DateTime      @updatedAt @map("updated_at")
+
+  room     KuyBarengRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, customerId])
+  @@index([roomId, joinedAt])
+  @@map("kuy_bareng_members")
 }
