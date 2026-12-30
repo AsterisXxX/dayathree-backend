@@ -6,6 +6,8 @@ import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { CustomerAuthModule } from './customer-auth/customer-auth.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { MenuModule } from './menu/menu.module';
+import { OrdersModule } from './orders/orders.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -25,6 +27,8 @@ import { PrismaModule } from './prisma/prisma.module';
     AuthModule,
     CustomerAuthModule,
     InventoryModule,
+    MenuModule,
+    OrdersModule,
   ],
   controllers: [AppController],
   providers: [AppService],

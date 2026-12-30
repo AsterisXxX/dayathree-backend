@@ -86,14 +86,57 @@ model Product {
   id        String   @id @default(uuid()) @db.Uuid
   sku       String   @unique @db.VarChar(64)
   name      String   @db.VarChar(150)
+  category  String   @default("Kopi") @db.VarChar(40)
+  price     Int      @default(15000)
   baseUnit  String   @map("base_unit") @db.VarChar(20)
   isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  batches InventoryBatch[]
+  batches    InventoryBatch[]
+  orderItems CustomerOrderItem[]
 
   @@map("products")
+}
+
+model CustomerOrder {
+  id           String   @id @default(uuid()) @db.Uuid
+  orderNumber  String   @unique @map("order_number") @db.VarChar(40)
+  customerId   String   @map("customer_id") @db.Uuid
+  channel      String   @default("ANTAR_KUY") @db.VarChar(32)
+  status       String   @default("CREATED") @db.VarChar(32)
+  pointName    String   @map("point_name") @db.VarChar(150)
+  pointAddress String   @map("point_address") @db.VarChar(255)
+  note         String?  @db.VarChar(255)
+  couponCode   String?  @map("coupon_code") @db.VarChar(40)
+  subtotal     Int
+  discount     Int      @default(0)
+  totalAmount  Int      @map("total_amount")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  customer Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  items    CustomerOrderItem[]
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@map("customer_orders")
+}
+
+model CustomerOrderItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  orderId   String  @map("order_id") @db.Uuid
+  productId String? @map("product_id") @db.Uuid
+  sku       String  @db.VarChar(64)
+  name      String  @db.VarChar(150)
+  unitPrice Int     @map("unit_price")
+  qty       Int
+  lineTotal Int     @map("line_total")
+
+  order   CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@map("customer_order_items")
 }
 
 model Warehouse {
@@ -442,6 +485,7 @@ model Customer {
   createdAt    DateTime          @default(now()) @map("created_at")
   updatedAt    DateTime          @updatedAt @map("updated_at")
   sessions     CustomerSession[]
+  orders       CustomerOrder[]
 
   @@map("customers")
 }
