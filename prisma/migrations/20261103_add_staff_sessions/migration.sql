@@ -1,3 +1,16 @@
+-- Guard untuk database kosong: pastikan tabel users sudah ada sebelum staff_sessions
+CREATE TABLE IF NOT EXISTS "users" (
+  "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+  "email" VARCHAR(255) NOT NULL,
+  "password_hash" VARCHAR(255) NOT NULL,
+  "role" VARCHAR(32) NOT NULL,
+  "is_active" BOOLEAN NOT NULL DEFAULT true,
+  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "users_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "users_email_key" ON "users"("email");
+
 -- CreateTable
 CREATE TABLE "staff_sessions" (
     "id" UUID NOT NULL,

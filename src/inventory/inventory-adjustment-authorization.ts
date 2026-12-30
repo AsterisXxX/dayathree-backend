@@ -83,16 +83,18 @@ export async function assertStockAdjustmentAuthorized(
     throw new Error('INVENTORY_SCOPE_NOT_AUTHORIZED');
   }
 
+  const effectiveAt = at instanceof Date ? at : new Date(at);
+
   const grants = await tx.inventoryPermissionGrant.findMany({
     where: {
       userId: actorUserId,
       action: 'STOCK_ADJUSTMENT',
       locationId,
       revokedAt: null,
-      grantedAt: { lte: at },
+      grantedAt: { lte: effectiveAt },
       OR: [
         { expiresAt: null },
-        { expiresAt: { gt: at } },
+        { expiresAt: { gt: effectiveAt } },
       ],
     },
     orderBy: { id: 'asc' },
@@ -112,10 +114,10 @@ export async function assertStockAdjustmentAuthorized(
       AND "action" = 'STOCK_ADJUSTMENT'::"InventoryPermissionAction"
       AND "location_id" = ${locationId}::uuid
       AND "revoked_at" IS NULL
-      AND "granted_at" <= ${at}
+      AND "granted_at" <= ${effectiveAt}
       AND (
         "expires_at" IS NULL
-        OR "expires_at" > ${at}
+        OR "expires_at" > ${effectiveAt}
       )
     FOR SHARE
   `;
@@ -130,10 +132,10 @@ export async function assertStockAdjustmentAuthorized(
         userId: actorUserId,
         warehouseId: location.warehouseId,
         revokedAt: null,
-        startsAt: { lte: at },
+        startsAt: { lte: effectiveAt },
         OR: [
           { endsAt: null },
-          { endsAt: { gt: at } },
+          { endsAt: { gt: effectiveAt } },
         ],
       },
       orderBy: { id: 'asc' },
@@ -154,10 +156,10 @@ export async function assertStockAdjustmentAuthorized(
       AND "user_id" = ${actorUserId}::uuid
       AND "warehouse_id" = ${location.warehouseId}::uuid
       AND "revoked_at" IS NULL
-      AND "starts_at" <= ${at}
+      AND "starts_at" <= ${effectiveAt}
       AND (
         "ends_at" IS NULL
-        OR "ends_at" > ${at}
+        OR "ends_at" > ${effectiveAt}
       )
     FOR SHARE
   `;

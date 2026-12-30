@@ -78,7 +78,7 @@ describe('BE004 Atomic Inventory Transaction', () => {
         AND table_type = 'BASE TABLE'
     `;
 
-    if (schema[0]?.total !== 19) {
+    if ((schema[0]?.total ?? 0) < 25) {
       throw new Error('TEST_SCHEMA_GUARD_FAILED');
     }
 

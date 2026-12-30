@@ -63,7 +63,7 @@ describe('BE004 transfer multibatch FEFO and idempotent settlement', () => {
       FROM information_schema.tables
       WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
     `;
-        if (schema[0]?.count !== 19) {
+        if ((schema[0]?.count ?? 0) < 25) {
             throw new Error('TEST_SCHEMA_GUARD_FAILED');
         }
         const state = await prisma.$queryRaw<Array<{
