@@ -18,7 +18,8 @@ model User {
   roles        UserRole[]
   sessions     StaffSession[]
 
-  stockMovements StockMovement[]
+  stockMovements         StockMovement[]
+  acceptedCustomerOrders CustomerOrder[]
 
   createdStockTransfers    StockTransfer[] @relation("TransferCreator")
   dispatchedStockTransfers StockTransfer[] @relation("TransferDispatcher")
@@ -100,25 +101,36 @@ model Product {
 }
 
 model CustomerOrder {
-  id           String   @id @default(uuid()) @db.Uuid
-  orderNumber  String   @unique @map("order_number") @db.VarChar(40)
-  customerId   String   @map("customer_id") @db.Uuid
-  channel      String   @default("ANTAR_KUY") @db.VarChar(32)
-  status       String   @default("CREATED") @db.VarChar(32)
-  pointName    String   @map("point_name") @db.VarChar(150)
-  pointAddress String   @map("point_address") @db.VarChar(255)
-  note         String?  @db.VarChar(255)
-  couponCode   String?  @map("coupon_code") @db.VarChar(40)
-  subtotal     Int
-  discount     Int      @default(0)
-  totalAmount  Int      @map("total_amount")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id                 String    @id @default(uuid()) @db.Uuid
+  orderNumber        String    @unique @map("order_number") @db.VarChar(40)
+  customerId         String    @map("customer_id") @db.Uuid
+  pushcartId         String?   @map("pushcart_id") @db.Uuid
+  riderUserId        String?   @map("rider_user_id") @db.Uuid
+  acceptedAt         DateTime? @map("accepted_at")
+  acceptDeadlineAt   DateTime? @map("accept_deadline_at")
+  cancelledAt        DateTime? @map("cancelled_at")
+  cancellationReason String?   @map("cancellation_reason") @db.VarChar(255)
+  channel            String    @default("ANTAR_KUY") @db.VarChar(32)
+  status             String    @default("CREATED") @db.VarChar(32)
+  pointName          String    @map("point_name") @db.VarChar(150)
+  pointAddress       String    @map("point_address") @db.VarChar(255)
+  note               String?   @db.VarChar(255)
+  couponCode         String?   @map("coupon_code") @db.VarChar(40)
+  subtotal           Int
+  discount           Int       @default(0)
+  totalAmount        Int       @map("total_amount")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
-  customer Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  items    CustomerOrderItem[]
+  customer          Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  items             CustomerOrderItem[]
+  pushcart          Pushcart?           @relation(fields: [pushcartId], references: [id], onDelete: Restrict)
+  rider             User?               @relation(fields: [riderUserId], references: [id], onDelete: Restrict)
+  idempotencyRecord OrderIdempotency?
 
   @@index([customerId, createdAt(sort: Desc)])
+  @@index([pushcartId, status, createdAt(sort: Desc)])
+  @@index([riderUserId, status])
   @@map("customer_orders")
 }
 
@@ -165,6 +177,7 @@ model Pushcart {
 
   stockTransfers   StockTransfer[]
   riderAssignments RiderPushcartAssignment[]
+  customerOrders   CustomerOrder[]
 
   @@map("pushcarts")
 }
@@ -476,18 +489,19 @@ model WarehouseStaffAssignment {
 }
 
 model Customer {
-  id           String            @id @default(uuid()) @db.Uuid
-  email        String            @unique @db.VarChar(255)
-  phone        String            @unique @db.VarChar(32)
-  fullName     String?           @map("full_name") @db.VarChar(150)
-  passwordHash String            @map("password_hash") @db.VarChar(255)
-  isActive     Boolean           @default(true) @map("is_active")
-  createdAt    DateTime          @default(now()) @map("created_at")
-  updatedAt    DateTime          @updatedAt @map("updated_at")
-  sessions     CustomerSession[]
-  orders       CustomerOrder[]
-  hostedRooms  KuyBarengRoom[]  @relation("KuyBarengHost")
-  roomMembers  KuyBarengMember[]
+  id                 String             @id @default(uuid()) @db.Uuid
+  email              String             @unique @db.VarChar(255)
+  phone              String             @unique @db.VarChar(32)
+  fullName           String?            @map("full_name") @db.VarChar(150)
+  passwordHash       String             @map("password_hash") @db.VarChar(255)
+  isActive           Boolean            @default(true) @map("is_active")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  sessions           CustomerSession[]
+  orders             CustomerOrder[]
+  idempotencyRecords OrderIdempotency[]
+  hostedRooms        KuyBarengRoom[]    @relation("KuyBarengHost")
+  roomMembers        KuyBarengMember[]
 
   @@map("customers")
 }
@@ -506,14 +520,14 @@ model CustomerSession {
 }
 
 model KuyBarengRoom {
-  id             String            @id @default(uuid()) @db.Uuid
-  roomCode       String            @unique @map("room_code") @db.VarChar(16)
-  hostCustomerId String            @map("host_customer_id") @db.Uuid
-  pointName      String            @map("point_name") @db.VarChar(150)
-  gerobakNo      String?           @map("gerobak_no") @db.VarChar(24)
-  status         String            @default("OPEN") @db.VarChar(24)
-  createdAt      DateTime          @default(now()) @map("created_at")
-  updatedAt      DateTime          @updatedAt @map("updated_at")
+  id             String   @id @default(uuid()) @db.Uuid
+  roomCode       String   @unique @map("room_code") @db.VarChar(16)
+  hostCustomerId String   @map("host_customer_id") @db.Uuid
+  pointName      String   @map("point_name") @db.VarChar(150)
+  gerobakNo      String?  @map("gerobak_no") @db.VarChar(24)
+  status         String   @default("OPEN") @db.VarChar(24)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   hostCustomer Customer          @relation("KuyBarengHost", fields: [hostCustomerId], references: [id], onDelete: Cascade)
   members      KuyBarengMember[]
@@ -523,16 +537,16 @@ model KuyBarengRoom {
 }
 
 model KuyBarengMember {
-  id         String        @id @default(uuid()) @db.Uuid
-  roomId     String        @map("room_id") @db.Uuid
-  customerId String        @map("customer_id") @db.Uuid
-  displayName String       @map("display_name") @db.VarChar(150)
-  isHost     Boolean       @default(false) @map("is_host")
-  itemsJson  Json          @map("items_json")
-  subtotal   Int           @default(0)
-  paid       Boolean       @default(false)
-  joinedAt   DateTime      @default(now()) @map("joined_at")
-  updatedAt  DateTime      @updatedAt @map("updated_at")
+  id          String   @id @default(uuid()) @db.Uuid
+  roomId      String   @map("room_id") @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(150)
+  isHost      Boolean  @default(false) @map("is_host")
+  itemsJson   Json     @map("items_json")
+  subtotal    Int      @default(0)
+  paid        Boolean  @default(false)
+  joinedAt    DateTime @default(now()) @map("joined_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   room     KuyBarengRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
   customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -540,4 +554,20 @@ model KuyBarengMember {
   @@unique([roomId, customerId])
   @@index([roomId, joinedAt])
   @@map("kuy_bareng_members")
+}
+
+model OrderIdempotency {
+  id          String   @id @default(uuid()) @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  key         String   @db.VarChar(128)
+  requestHash String   @map("request_hash") @db.VarChar(64)
+  orderId     String   @unique @map("order_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  order    CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, key])
+  @@index([customerId, createdAt])
+  @@map("order_idempotency")
 }

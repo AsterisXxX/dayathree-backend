@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -19,7 +21,29 @@ const COUPON_RULES: Record<
 export class OrdersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private readonly idempotencyCache = new Map<string, { order: unknown; expiresAt: number }>();
+  private hashCheckoutRequest(dto: CreateOrderDto): string {
+    const items = dto.items
+      .map((item) => ({
+        sku: item.sku?.trim().toUpperCase() ?? '',
+        qty: Number(item.qty),
+      }))
+      .sort((a, b) =>
+        a.sku.localeCompare(b.sku) || a.qty - b.qty,
+      );
+
+    const payload = {
+      channel: dto.channel?.trim().toUpperCase() || 'ANTAR_KUY',
+      pointName: dto.pointName.trim(),
+      pointAddress: dto.pointAddress.trim(),
+      note: dto.note?.trim() || null,
+      couponCode: dto.couponCode?.trim().toUpperCase() || null,
+      items,
+    };
+
+    return createHash('sha256')
+      .update(JSON.stringify(payload))
+      .digest('hex');
+  }
 
   private computeDiscount(subtotal: number, rawCode?: string): {
     couponCode: string | null;
@@ -73,24 +97,49 @@ export class OrdersService {
       throw new BadRequestException('Minimal satu item pesanan wajib dipilih');
     }
 
-    const cleanKey = idempotencyKey?.trim();
-    const scopedKey = cleanKey ? `order_idem:${customerId}:${cleanKey}` : null;
+    const cleanKey = idempotencyKey?.trim() || null;
+
+    if (cleanKey && cleanKey.length > 128) {
+      throw new BadRequestException(
+        'Idempotency key maksimal 128 karakter',
+      );
+    }
+
+    const scopedKey = cleanKey
+      ? `order_idem:${customerId}:${cleanKey}`
+      : null;
+
+    const requestHash = cleanKey
+      ? this.hashCheckoutRequest(dto)
+      : null;
 
     const runCreate = async (
       tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
     ) => {
       if (scopedKey) {
         await this.acquireIdempotencyLock(tx, scopedKey);
-        const existing = await tx.customerOrder.findFirst({
+        const existing = await tx.orderIdempotency.findUnique({
           where: {
-            customerId,
-            note: { contains: `[IDEM:${cleanKey}]` },
+            customerId_key: {
+              customerId,
+              key: cleanKey!,
+            },
           },
-          orderBy: { createdAt: 'desc' },
-          include: { items: true },
+          include: {
+            order: {
+              include: { items: true },
+            },
+          },
         });
+
         if (existing) {
-          return existing;
+          if (existing.requestHash !== requestHash) {
+            throw new ConflictException(
+              'Idempotency key sudah digunakan untuk pesanan berbeda',
+            );
+          }
+
+          return existing.order;
         }
       }
 
@@ -133,11 +182,7 @@ export class OrdersService {
       const totalAmount = Math.max(0, subtotal - discount);
       const channel = dto.channel?.trim().toUpperCase() || 'ANTAR_KUY';
       const baseNote = dto.note?.trim() ? dto.note.trim() : null;
-      const persistedNote = cleanKey
-        ? [baseNote, `[IDEM:${cleanKey}]`].filter(Boolean).join(' ')
-        : baseNote;
-
-      return tx.customerOrder.create({
+      const order = await tx.customerOrder.create({
         data: {
           orderNumber: this.generateOrderNumber(),
           customerId,
@@ -145,7 +190,7 @@ export class OrdersService {
           status: 'CREATED',
           pointName,
           pointAddress,
-          note: persistedNote,
+          note: baseNote,
           couponCode,
           subtotal,
           discount,
@@ -158,6 +203,19 @@ export class OrdersService {
           items: true,
         },
       });
+
+      if (cleanKey && requestHash) {
+        await tx.orderIdempotency.create({
+          data: {
+            customerId,
+            key: cleanKey,
+            requestHash,
+            orderId: order.id,
+          },
+        });
+      }
+
+      return order;
     };
 
     const order = await this.prisma.$transaction(async (tx) => runCreate(tx));
