@@ -8,6 +8,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
   ValidateNested,
@@ -25,6 +26,15 @@ export class RefillRequestItemDto {
 }
 
 export class CreateRefillRequestDto {
+  @IsUUID()
+  expectedAssignmentId!: string;
+
+  @IsUUID()
+  expectedCartId!: string;
+
+  @IsUUID()
+  expectedLocationId!: string;
+
   @IsIn(['REFILL', 'TOMORROW'])
   kind!: 'REFILL' | 'TOMORROW';
 

@@ -629,23 +629,57 @@ export class InventoryService {
 
   async createRefillRequest(actorUserId: string, dto: CreateRefillRequestDto) {
     await this.ensureRefillTable();
-    const cart = await this.getActivePushcartForActor(actorUserId);
-    if (!cart) throw new Error('INVENTORY_PERMISSION_DENIED');
     const items = await this.resolveRefillItems(dto.items);
     const id = randomUUID();
     const location = dto.location?.trim() || 'Taman Suropati';
 
-    await this.prisma.$executeRawUnsafe(
-      `INSERT INTO "refill_requests"
-        ("id", "kind", "status", "rider_user_id", "pushcart_id", "items", "location")
-       VALUES ($1::uuid, $2, 'PENDING', $3::uuid, $4::uuid, $5::jsonb, $6)`,
-      id,
-      dto.kind,
-      actorUserId,
-      cart.id,
-      JSON.stringify(items),
-      location,
-    );
+    await this.runSerializableWithRetry(async (tx) => {
+      const now = new Date();
+      const rows = await tx.riderPushcartAssignment.findMany({
+        where: {
+          riderUserId: actorUserId,
+          revokedAt: null,
+          startsAt: { lte: now },
+          OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+          rider: { isActive: true },
+          pushcart: { isActive: true },
+        },
+        select: {
+          id: true,
+          pushcart: {
+            select: {
+              id: true,
+              inventoryLocation: { select: { id: true } },
+            },
+          },
+        },
+        take: 2,
+      });
+      if (rows.length !== 1) {
+        throw new ConflictException('RIDER_ASSIGNMENT_CHANGED');
+      }
+      const [assignment] = rows;
+      const cart = assignment.pushcart;
+      if (
+        assignment.id !== dto.expectedAssignmentId ||
+        cart.id !== dto.expectedCartId ||
+        !cart.inventoryLocation ||
+        cart.inventoryLocation.id !== dto.expectedLocationId
+      ) {
+        throw new ConflictException('RIDER_ASSIGNMENT_CHANGED');
+      }
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "refill_requests"
+          ("id", "kind", "status", "rider_user_id", "pushcart_id", "items", "location")
+         VALUES ($1::uuid, $2, 'PENDING', $3::uuid, $4::uuid, $5::jsonb, $6)`,
+        id,
+        dto.kind,
+        actorUserId,
+        cart.id,
+        JSON.stringify(items),
+        location,
+      );
+    });
     return this.fetchRefillRow(id);
   }
 
