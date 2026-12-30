@@ -403,41 +403,6 @@ export class InventoryService {
     });
   }
 
-  private refillTableReady: Promise<void> | null = null;
-
-  private ensureRefillTable(): Promise<void> {
-    if (!this.refillTableReady) {
-      this.refillTableReady = (async () => {
-        await this.prisma.$executeRawUnsafe(`
-          CREATE TABLE IF NOT EXISTS "refill_requests" (
-            "id" uuid PRIMARY KEY,
-            "kind" varchar(16) NOT NULL CHECK ("kind" IN ('REFILL', 'TOMORROW')),
-            "status" varchar(16) NOT NULL CHECK ("status" IN ('PENDING', 'DISPATCHED', 'RECEIVED', 'COMPLETED', 'APPROVED', 'REJECTED')),
-            "rider_user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE RESTRICT,
-            "pushcart_id" uuid NOT NULL REFERENCES "pushcarts"("id") ON DELETE RESTRICT,
-            "warehouse_id" uuid REFERENCES "warehouses"("id") ON DELETE RESTRICT,
-            "transfer_id" uuid REFERENCES "stock_transfers"("id") ON DELETE SET NULL,
-            "reference_code" varchar(64),
-            "items" jsonb NOT NULL,
-            "handover" varchar(64) NOT NULL DEFAULT 'Rider ambil',
-            "location" varchar(200) NOT NULL DEFAULT 'Taman Suropati',
-            "note" varchar(500),
-            "reject_reason" varchar(500),
-            "created_at" timestamptz NOT NULL DEFAULT now(),
-            "updated_at" timestamptz NOT NULL DEFAULT now()
-          )
-        `);
-        await this.prisma.$executeRawUnsafe(
-          'CREATE INDEX IF NOT EXISTS "idx_refill_requests_status_created" ON "refill_requests" ("status", "created_at" DESC)',
-        );
-      })().catch((err) => {
-        this.refillTableReady = null;
-        throw err;
-      });
-    }
-    return this.refillTableReady;
-  }
-
   private async getActiveWarehouseForActor(actorUserId: string) {
     const now = new Date();
     const assignment = await this.prisma.warehouseStaffAssignment.findFirst({
@@ -514,92 +479,71 @@ export class InventoryService {
   }
 
   private async fetchRefillRow(id: string) {
-    const rows = await this.prisma.$queryRawUnsafe<Array<Record<string, any>>>(
-      `SELECT
-        r."id",
-        r."kind",
-        r."status",
-        r."rider_user_id" AS "riderUserId",
-        u."full_name" AS "riderName",
-        r."pushcart_id" AS "pushcartId",
-        p."code" AS "pushcartCode",
-        p."name" AS "pushcartName",
-        r."warehouse_id" AS "warehouseId",
-        r."transfer_id" AS "transferId",
-        t."status"::text AS "transferStatus",
-        r."reference_code" AS "referenceCode",
-        r."items",
-        r."handover",
-        r."location",
-        r."note",
-        r."reject_reason" AS "rejectReason",
-        r."created_at" AS "createdAt",
-        r."updated_at" AS "updatedAt"
-      FROM "refill_requests" r
-      JOIN "users" u ON u."id" = r."rider_user_id"
-      JOIN "pushcarts" p ON p."id" = r."pushcart_id"
-      LEFT JOIN "stock_transfers" t ON t."id" = r."transfer_id"
-      WHERE r."id" = $1::uuid`,
-      id,
-    );
-    return rows[0] ?? null;
+    const row = await this.prisma.refillRequest.findUnique({
+      where: { id },
+      include: {
+        rider: {
+          select: { fullName: true },
+        },
+        pushcart: {
+          select: { code: true, name: true },
+        },
+        transfer: {
+          select: { status: true },
+        },
+      },
+    });
+
+    if (!row) return null;
+
+    const { rider, pushcart, transfer, ...data } = row;
+
+    return {
+      ...data,
+      riderName: rider.fullName,
+      pushcartCode: pushcart.code,
+      pushcartName: pushcart.name,
+      transferStatus: transfer?.status ?? null,
+    };
   }
 
   async listRefillRequests(actorUserId: string, kind?: string) {
-    await this.ensureRefillTable();
+
     const cleanKind =
       kind === 'REFILL' || kind === 'TOMORROW' ? kind : undefined;
     const wh = await this.getActiveWarehouseForActor(actorUserId);
-    const params: any[] = [];
-    const clauses: string[] = [];
+    let pushcartId: string | undefined;
 
-    if (wh) {
-      if (cleanKind) {
-        params.push(cleanKind);
-        clauses.push(`r."kind" = $${params.length}`);
-      }
-    } else {
+    if (!wh) {
       const cart = await this.getActivePushcartForActor(actorUserId);
       if (!cart) throw new Error('INVENTORY_PERMISSION_DENIED');
-      params.push(cart.id);
-      clauses.push(`r."pushcart_id" = $${params.length}::uuid`);
-      if (cleanKind) {
-        params.push(cleanKind);
-        clauses.push(`r."kind" = $${params.length}`);
-      }
+      pushcartId = cart.id;
     }
 
-    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-    const rows = await this.prisma.$queryRawUnsafe<Array<Record<string, any>>>(
-      `SELECT
-        r."id",
-        r."kind",
-        r."status",
-        r."rider_user_id" AS "riderUserId",
-        u."full_name" AS "riderName",
-        r."pushcart_id" AS "pushcartId",
-        p."code" AS "pushcartCode",
-        p."name" AS "pushcartName",
-        r."warehouse_id" AS "warehouseId",
-        r."transfer_id" AS "transferId",
-        t."status"::text AS "transferStatus",
-        r."reference_code" AS "referenceCode",
-        r."items",
-        r."handover",
-        r."location",
-        r."note",
-        r."reject_reason" AS "rejectReason",
-        r."created_at" AS "createdAt",
-        r."updated_at" AS "updatedAt"
-      FROM "refill_requests" r
-      JOIN "users" u ON u."id" = r."rider_user_id"
-      JOIN "pushcarts" p ON p."id" = r."pushcart_id"
-      LEFT JOIN "stock_transfers" t ON t."id" = r."transfer_id"
-      ${whereSql}
-      ORDER BY r."created_at" DESC
-      LIMIT 100`,
-      ...params,
-    );
+    const records = await this.prisma.refillRequest.findMany({
+      where: {
+        ...(cleanKind ? { kind: cleanKind } : {}),
+        ...(pushcartId ? { pushcartId } : {}),
+      },
+      include: {
+        rider: { select: { fullName: true } },
+        pushcart: { select: { code: true, name: true } },
+        transfer: { select: { status: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    const rows = records.map((row) => {
+      const { rider, pushcart, transfer, ...data } = row;
+      return {
+        ...data,
+        riderName: rider.fullName,
+        pushcartCode: pushcart.code,
+        pushcartName: pushcart.name,
+        transferStatus: transfer?.status ?? null,
+      };
+    });
 
     const warehouseStock: Record<string, number> = {};
     if (wh?.inventoryLocation) {
@@ -628,7 +572,7 @@ export class InventoryService {
   }
 
   async createRefillRequest(actorUserId: string, dto: CreateRefillRequestDto) {
-    await this.ensureRefillTable();
+
     const items = await this.resolveRefillItems(dto.items);
     const id = randomUUID();
     const location = dto.location?.trim() || 'Taman Suropati';
@@ -689,7 +633,7 @@ export class InventoryService {
     dto: ApproveRefillRequestDto,
     transfers: InventoryTransferService,
   ) {
-    await this.ensureRefillTable();
+
     const wh = await this.getActiveWarehouseForActor(actorUserId);
     if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
 
@@ -765,7 +709,7 @@ export class InventoryService {
     requestId: string,
     dto: RejectRefillRequestDto,
   ) {
-    await this.ensureRefillTable();
+
     const wh = await this.getActiveWarehouseForActor(actorUserId);
     if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
 
@@ -794,7 +738,7 @@ export class InventoryService {
     requestId: string,
     transfers: InventoryTransferService,
   ) {
-    await this.ensureRefillTable();
+
     const cart = await this.getActivePushcartForActor(actorUserId);
     if (!cart) throw new Error('INVENTORY_PERMISSION_DENIED');
 
@@ -840,7 +784,7 @@ export class InventoryService {
     requestId: string,
     transfers: InventoryTransferService,
   ) {
-    await this.ensureRefillTable();
+
     const wh = await this.getActiveWarehouseForActor(actorUserId);
     if (!wh) throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
 

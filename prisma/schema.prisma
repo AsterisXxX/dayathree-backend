@@ -39,6 +39,7 @@ model User {
   issuedRiderAssignments     RiderPushcartAssignment[]  @relation("RiderAssignmentIssuer")
   warehouseStaffAssignments  WarehouseStaffAssignment[] @relation("AssignedWarehouseStaff")
   issuedWarehouseAssignments WarehouseStaffAssignment[] @relation("WarehouseAssignmentIssuer")
+  refillRequests             RefillRequest[]
 
   @@map("users")
 }
@@ -150,6 +151,7 @@ model Warehouse {
 
   stockTransfers   StockTransfer[]
   staffAssignments WarehouseStaffAssignment[]
+  refillRequests   RefillRequest[]
 
   @@map("warehouses")
 }
@@ -165,6 +167,7 @@ model Pushcart {
 
   stockTransfers   StockTransfer[]
   riderAssignments RiderPushcartAssignment[]
+  refillRequests   RefillRequest[]
 
   @@map("pushcarts")
 }
@@ -272,13 +275,14 @@ model StockTransfer {
   createdAt      DateTime            @default(now()) @map("created_at")
   updatedAt      DateTime            @updatedAt @map("updated_at")
 
-  warehouse    Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
-  pushcart     Pushcart            @relation(fields: [pushcartId], references: [id], onDelete: Restrict)
-  createdBy    User                @relation("TransferCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  dispatchedBy User?               @relation("TransferDispatcher", fields: [dispatchedById], references: [id], onDelete: Restrict)
-  receivedBy   User?               @relation("TransferReceiver", fields: [receivedById], references: [id], onDelete: Restrict)
-  verifiedBy   User?               @relation("TransferVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
-  items        StockTransferItem[]
+  warehouse      Warehouse           @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  pushcart       Pushcart            @relation(fields: [pushcartId], references: [id], onDelete: Restrict)
+  createdBy      User                @relation("TransferCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  dispatchedBy   User?               @relation("TransferDispatcher", fields: [dispatchedById], references: [id], onDelete: Restrict)
+  receivedBy     User?               @relation("TransferReceiver", fields: [receivedById], references: [id], onDelete: Restrict)
+  verifiedBy     User?               @relation("TransferVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+  items          StockTransferItem[]
+  refillRequests RefillRequest[]
 
   @@index([warehouseId, status])
   @@index([pushcartId, status])
@@ -486,7 +490,7 @@ model Customer {
   updatedAt    DateTime          @updatedAt @map("updated_at")
   sessions     CustomerSession[]
   orders       CustomerOrder[]
-  hostedRooms  KuyBarengRoom[]  @relation("KuyBarengHost")
+  hostedRooms  KuyBarengRoom[]   @relation("KuyBarengHost")
   roomMembers  KuyBarengMember[]
 
   @@map("customers")
@@ -506,14 +510,14 @@ model CustomerSession {
 }
 
 model KuyBarengRoom {
-  id             String            @id @default(uuid()) @db.Uuid
-  roomCode       String            @unique @map("room_code") @db.VarChar(16)
-  hostCustomerId String            @map("host_customer_id") @db.Uuid
-  pointName      String            @map("point_name") @db.VarChar(150)
-  gerobakNo      String?           @map("gerobak_no") @db.VarChar(24)
-  status         String            @default("OPEN") @db.VarChar(24)
-  createdAt      DateTime          @default(now()) @map("created_at")
-  updatedAt      DateTime          @updatedAt @map("updated_at")
+  id             String   @id @default(uuid()) @db.Uuid
+  roomCode       String   @unique @map("room_code") @db.VarChar(16)
+  hostCustomerId String   @map("host_customer_id") @db.Uuid
+  pointName      String   @map("point_name") @db.VarChar(150)
+  gerobakNo      String?  @map("gerobak_no") @db.VarChar(24)
+  status         String   @default("OPEN") @db.VarChar(24)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   hostCustomer Customer          @relation("KuyBarengHost", fields: [hostCustomerId], references: [id], onDelete: Cascade)
   members      KuyBarengMember[]
@@ -523,16 +527,16 @@ model KuyBarengRoom {
 }
 
 model KuyBarengMember {
-  id         String        @id @default(uuid()) @db.Uuid
-  roomId     String        @map("room_id") @db.Uuid
-  customerId String        @map("customer_id") @db.Uuid
-  displayName String       @map("display_name") @db.VarChar(150)
-  isHost     Boolean       @default(false) @map("is_host")
-  itemsJson  Json          @map("items_json")
-  subtotal   Int           @default(0)
-  paid       Boolean       @default(false)
-  joinedAt   DateTime      @default(now()) @map("joined_at")
-  updatedAt  DateTime      @updatedAt @map("updated_at")
+  id          String   @id @default(uuid()) @db.Uuid
+  roomId      String   @map("room_id") @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(150)
+  isHost      Boolean  @default(false) @map("is_host")
+  itemsJson   Json     @map("items_json")
+  subtotal    Int      @default(0)
+  paid        Boolean  @default(false)
+  joinedAt    DateTime @default(now()) @map("joined_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
   room     KuyBarengRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
   customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -540,4 +544,30 @@ model KuyBarengMember {
   @@unique([roomId, customerId])
   @@index([roomId, joinedAt])
   @@map("kuy_bareng_members")
+}
+
+model RefillRequest {
+  id            String   @id @db.Uuid
+  kind          String   @db.VarChar(16)
+  status        String   @db.VarChar(16)
+  riderUserId   String   @map("rider_user_id") @db.Uuid
+  pushcartId    String   @map("pushcart_id") @db.Uuid
+  warehouseId   String?  @map("warehouse_id") @db.Uuid
+  transferId    String?  @map("transfer_id") @db.Uuid
+  referenceCode String?  @map("reference_code") @db.VarChar(64)
+  items         Json     @db.JsonB
+  handover      String   @default("Rider ambil") @db.VarChar(64)
+  location      String   @default("Taman Suropati") @db.VarChar(200)
+  note          String?  @db.VarChar(500)
+  rejectReason  String?  @map("reject_reason") @db.VarChar(500)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  rider     User           @relation(fields: [riderUserId], references: [id], onDelete: Restrict)
+  pushcart  Pushcart       @relation(fields: [pushcartId], references: [id], onDelete: Restrict)
+  warehouse Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  transfer  StockTransfer? @relation(fields: [transferId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)], map: "idx_refill_requests_status_created")
+  @@map("refill_requests")
 }
