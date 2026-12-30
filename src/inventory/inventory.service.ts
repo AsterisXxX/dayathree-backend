@@ -827,7 +827,12 @@ export class InventoryService {
     if (row.pushcartId !== cart.id) {
       throw new Error('INVENTORY_PERMISSION_DENIED');
     }
-    if (row.status !== 'DISPATCHED' || !row.transferId) {
+    if (!row.transferId) {
+      throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
+    }
+    if (
+      !['DISPATCHED', 'RECEIVED', 'COMPLETED'].includes(row.status)
+    ) {
       throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
     }
 
@@ -837,25 +842,83 @@ export class InventoryService {
     });
     if (!transfer) throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
 
+    if (row.status === 'RECEIVED') {
+      if (
+        !['RECEIVED', 'VERIFIED', 'COMPLETED'].includes(
+          transfer.status,
+        )
+      ) {
+        throw new ConflictException(
+          'REFILL_RECEIVE_TRANSFER_STATE_CONFLICT',
+        );
+      }
+      return row;
+    }
+    if (row.status === 'COMPLETED') {
+      if (transfer.status !== 'COMPLETED') {
+        throw new ConflictException(
+          'REFILL_RECEIVE_TRANSFER_STATE_CONFLICT',
+        );
+      }
+      return row;
+    }
+
     if (transfer.status === 'IN_TRANSIT') {
-      await transfers.receive(
-        actorUserId,
-        row.transferId,
-        transfer.items.map((item) => ({
-          itemId: item.id,
-          quantity: item.preparedQuantity,
-        })),
-      );
-    } else if (transfer.status !== 'RECEIVED') {
+      try {
+        await transfers.receive(
+          actorUserId,
+          row.transferId,
+          transfer.items.map((item) => ({
+            itemId: item.id,
+            quantity: item.preparedQuantity,
+          })),
+        );
+      } catch (error) {
+        const retryable =
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2034' ||
+            (error.code === 'P2010' && error.meta?.code === '40001'));
+
+        if (!retryable) throw error;
+
+        const currentTransfer = await this.prisma.stockTransfer.findUnique({
+          where: { id: row.transferId },
+        });
+
+        if (
+          !currentTransfer ||
+          !['RECEIVED', 'VERIFIED', 'COMPLETED'].includes(
+            currentTransfer.status,
+          )
+        ) {
+          throw error;
+        }
+      }
+    } else if (
+      !['RECEIVED', 'VERIFIED', 'COMPLETED'].includes(transfer.status)
+    ) {
       throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
     }
 
-    await this.prisma.$executeRawUnsafe(
-      `UPDATE "refill_requests"
-       SET "status" = 'RECEIVED', "updated_at" = now()
-       WHERE "id" = $1::uuid`,
-      requestId,
-    );
+    const updated = await this.prisma.refillRequest.updateMany({
+      where: {
+        id: requestId,
+        status: 'DISPATCHED',
+        transferId: row.transferId,
+      },
+      data: { status: 'RECEIVED' },
+    });
+    if (updated.count !== 1) {
+      const current = await this.fetchRefillRow(requestId);
+      if (
+        !current ||
+        current.transferId !== row.transferId ||
+        !['RECEIVED', 'COMPLETED'].includes(current.status)
+      ) {
+        throw new ConflictException('REFILL_RECEIVE_STATE_CONFLICT');
+      }
+      return current;
+    }
     return this.fetchRefillRow(requestId);
   }
 
@@ -870,7 +933,23 @@ export class InventoryService {
     const row = await this.fetchRefillRow(requestId);
     if (!row || !row.transferId)
       throw new Error('INVENTORY_TRANSFER_NOT_FOUND');
-    if (row.status === 'COMPLETED') return row;
+    if (row.warehouseId !== wh.id) {
+      throw new Error('INVENTORY_WAREHOUSE_SCOPE_DENIED');
+    }
+    if (row.status === 'COMPLETED') {
+      const settledTransfer = await this.prisma.stockTransfer.findUnique({
+        where: { id: row.transferId },
+      });
+      if (!settledTransfer || settledTransfer.status !== 'COMPLETED') {
+        throw new ConflictException(
+          'REFILL_COMPLETE_TRANSFER_STATE_CONFLICT',
+        );
+      }
+      return row;
+    }
+    if (row.status !== 'RECEIVED') {
+      throw new ConflictException('REFILL_COMPLETE_STATE_INVALID');
+    }
 
     let transfer = await this.prisma.stockTransfer.findUnique({
       where: { id: row.transferId },
@@ -884,19 +963,38 @@ export class InventoryService {
       );
     }
 
+    const isSerializationConflict = (error: unknown) =>
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      (error.code === 'P2034' ||
+        (error.code === 'P2010' && error.meta?.code === '40001'));
+
     if (transfer.status === 'RECEIVED') {
-      await transfers.verify(
-        actorUserId,
-        row.transferId,
-        transfer.items.map((item) => {
-          const rawQty = (item as unknown as Record<string, unknown>)[
-            'receivedQuantity'
-          ];
-          const qty =
-            typeof rawQty === 'number' ? rawQty : item.preparedQuantity;
-          return { itemId: item.id, quantity: qty };
-        }),
-      );
+      try {
+        await transfers.verify(
+          actorUserId,
+          row.transferId,
+          transfer.items.map((item) => {
+            const rawQty = (item as unknown as Record<string, unknown>)[
+              'receivedQuantity'
+            ];
+            const qty =
+              typeof rawQty === 'number' ? rawQty : item.preparedQuantity;
+            return { itemId: item.id, quantity: qty };
+          }),
+        );
+      } catch (error) {
+        if (!isSerializationConflict(error)) throw error;
+        const latest = await this.prisma.stockTransfer.findUnique({
+          where: { id: row.transferId },
+        });
+        if (
+          !latest ||
+          !['VERIFIED', 'COMPLETED'].includes(latest.status)
+        ) {
+          throw error;
+        }
+      }
+
       transfer = await this.prisma.stockTransfer.findUnique({
         where: { id: row.transferId },
         include: { items: true },
@@ -904,21 +1002,53 @@ export class InventoryService {
     }
 
     if (transfer && transfer.status === 'VERIFIED') {
-      await transfers.settle(
-        actorUserId,
-        row.transferId,
-        `refill-settle-${requestId}`,
-      );
+      try {
+        await transfers.settle(
+          actorUserId,
+          row.transferId,
+          `refill-settle-${requestId}`,
+        );
+      } catch (error) {
+        if (!isSerializationConflict(error)) throw error;
+        const latest = await this.prisma.stockTransfer.findUnique({
+          where: { id: row.transferId },
+        });
+        if (!latest || latest.status !== 'COMPLETED') {
+          throw error;
+        }
+      }
     } else if (!transfer || transfer.status !== 'COMPLETED') {
       throw new Error('INVENTORY_TRANSFER_STATE_INVALID');
     }
 
-    await this.prisma.$executeRawUnsafe(
-      `UPDATE "refill_requests"
-       SET "status" = 'COMPLETED', "updated_at" = now()
-       WHERE "id" = $1::uuid`,
-      requestId,
-    );
+    const settledTransfer = await this.prisma.stockTransfer.findUnique({
+      where: { id: row.transferId },
+    });
+    if (!settledTransfer || settledTransfer.status !== 'COMPLETED') {
+      throw new ConflictException(
+        'REFILL_COMPLETE_TRANSFER_STATE_CONFLICT',
+      );
+    }
+
+    const completed = await this.prisma.refillRequest.updateMany({
+      where: {
+        id: requestId,
+        status: 'RECEIVED',
+        transferId: row.transferId,
+      },
+      data: { status: 'COMPLETED' },
+    });
+    if (completed.count !== 1) {
+      const current = await this.fetchRefillRow(requestId);
+      if (
+        !current ||
+        current.transferId !== row.transferId ||
+        current.status !== 'COMPLETED'
+      ) {
+        throw new ConflictException('REFILL_COMPLETE_STATE_CONFLICT');
+      }
+      return current;
+    }
     return this.fetchRefillRow(requestId);
   }
 }
