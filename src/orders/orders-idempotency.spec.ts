@@ -13,14 +13,41 @@ describe('OrdersService idempotency cleanup', () => {
     items: [{ sku: 'KOPI-SUSU', qty: 2 }],
   };
 
-  function setup(existing: any = null) {
+  const existingOrder = {
+    id: 'existing-order',
+    customerId,
+    channel: 'ANTAR_KUY',
+    pointName: 'Gerobak 503',
+    pointAddress: 'Jakarta',
+    note: 'Tanpa gula',
+    couponCode: 'KUYHEMAT',
+    items: [{ sku: 'KOPI-SUSU', qty: 2 }],
+  };
+
+  const legacyOrder = {
+    ...existingOrder,
+    note: 'Tanpa gula [IDEM:retry_123]',
+  };
+
+  function setup(
+    options: {
+      recorded?: any;
+      legacy?: any;
+    } = {},
+  ) {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(undefined),
+      orderIdempotency: {
+        findUnique: jest.fn().mockResolvedValue(options.recorded ?? null),
+        create: jest.fn().mockResolvedValue({ id: 'record-1' }),
+      },
       customerOrder: {
-        findFirst: jest.fn().mockResolvedValue(existing),
+        findFirst: jest.fn().mockResolvedValue(options.legacy ?? null),
         create: jest.fn().mockResolvedValue({
           id: 'new-order',
           status: 'CREATED',
+          note: dto.note,
+          items: dto.items,
         }),
       },
       product: {
@@ -38,44 +65,79 @@ describe('OrdersService idempotency cleanup', () => {
       $transaction: jest.fn(async (fn: any) => fn(tx)),
     };
 
-    const service = new OrdersService(prisma as any);
-
-    return { service, tx, prisma };
+    return {
+      service: new OrdersService(prisma as any),
+      tx,
+      prisma,
+    };
   }
 
-  const existingOrder = {
-    id: 'existing-order',
-    customerId,
-    channel: 'ANTAR_KUY',
-    pointName: 'Gerobak 503',
-    pointAddress: 'Jakarta',
-    note: 'Tanpa gula [IDEM:retry_123]',
-    couponCode: 'KUYHEMAT',
-    items: [{ sku: 'KOPI-SUSU', qty: 2 }],
-  };
+  it('creates a new order with separate idempotency record', async () => {
+    const { service, tx } = setup();
 
-  it('returns an existing order for an identical replay', async () => {
-    const { service, tx } = setup(existingOrder);
+    const result = await service.createOrder(customerId, dto, 'retry_123');
+
+    expect(result.order.id).toBe('new-order');
+    expect(tx.customerOrder.create).toHaveBeenCalledTimes(1);
+    expect(tx.orderIdempotency.create).toHaveBeenCalledTimes(1);
+
+    const orderData = tx.customerOrder.create.mock.calls[0][0].data;
+    expect(orderData.note).toBe('Tanpa gula');
+
+    const recordData = tx.orderIdempotency.create.mock.calls[0][0].data;
+    expect(recordData).toEqual(
+      expect.objectContaining({
+        customerId,
+        key: 'retry_123',
+        orderId: 'new-order',
+        requestHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }),
+    );
+  });
+
+  it('returns an existing order for an identical table replay', async () => {
+    const first = setup();
+    await first.service.createOrder(customerId, dto, 'retry_123');
+
+    const requestHash =
+      first.tx.orderIdempotency.create.mock.calls[0][0].data.requestHash;
+
+    const { service, tx } = setup({
+      recorded: { requestHash, order: existingOrder },
+    });
 
     const result = await service.createOrder(customerId, dto, 'retry_123');
 
     expect(result.order).toBe(existingOrder);
     expect(tx.customerOrder.create).not.toHaveBeenCalled();
-    expect(tx.customerOrder.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          customerId,
-          OR: [
-            { note: '[IDEM:retry_123]' },
-            { note: { endsWith: ' [IDEM:retry_123]' } },
-          ],
-        }),
-      }),
-    );
+    expect(tx.customerOrder.findFirst).not.toHaveBeenCalled();
+    expect(tx.orderIdempotency.create).not.toHaveBeenCalled();
   });
 
-  it('rejects replay with different quantities', async () => {
-    const { service, tx } = setup(existingOrder);
+  it('rejects a different payload using an existing key', async () => {
+    const { service, tx } = setup({
+      recorded: { requestHash: 'different-hash', order: existingOrder },
+    });
+
+    await expect(
+      service.createOrder(customerId, dto, 'retry_123'),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(tx.customerOrder.create).not.toHaveBeenCalled();
+  });
+
+  it('recognizes an identical legacy replay', async () => {
+    const { service, tx } = setup({ legacy: legacyOrder });
+
+    const result = await service.createOrder(customerId, dto, 'retry_123');
+
+    expect(result.order).toBe(legacyOrder);
+    expect(tx.customerOrder.create).not.toHaveBeenCalled();
+    expect(tx.orderIdempotency.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a conflicting legacy replay', async () => {
+    const { service, tx } = setup({ legacy: legacyOrder });
 
     await expect(
       service.createOrder(
@@ -88,7 +150,7 @@ describe('OrdersService idempotency cleanup', () => {
     expect(tx.customerOrder.create).not.toHaveBeenCalled();
   });
 
-  it('rejects invalid idempotency keys', async () => {
+  it('rejects invalid keys before opening a transaction', async () => {
     const { service, prisma } = setup();
 
     await expect(
@@ -98,13 +160,22 @@ describe('OrdersService idempotency cleanup', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('rejects notes exceeding the database column limit', async () => {
+  it('accepts a full 255-character customer note', async () => {
+    const { service, tx } = setup();
+    const note = 'x'.repeat(255);
+
+    await service.createOrder(customerId, { ...dto, note }, 'retry_123');
+
+    expect(tx.customerOrder.create.mock.calls[0][0].data.note).toBe(note);
+  });
+
+  it('rejects notes longer than 255 characters', async () => {
     const { service, prisma } = setup();
 
     await expect(
       service.createOrder(
         customerId,
-        { ...dto, note: 'x'.repeat(250) },
+        { ...dto, note: 'x'.repeat(256) },
         'retry_123',
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -112,30 +183,55 @@ describe('OrdersService idempotency cleanup', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('rejects reserved idempotency markers in notes', async () => {
+  it('rejects empty items before opening a transaction', async () => {
     const { service, prisma } = setup();
 
     await expect(
-      service.createOrder(
-        customerId,
-        { ...dto, note: 'test [IDEM:other]' },
-        'retry_123',
-      ),
+      service.createOrder(customerId, { ...dto, items: [] }, 'retry_123'),
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('creates a new order when no matching key exists', async () => {
+  it('does not create an idempotency record without a key', async () => {
     const { service, tx } = setup();
 
-    const result = await service.createOrder(customerId, dto, 'retry_123');
+    await service.createOrder(customerId, dto);
 
-    expect(result.order.id).toBe('new-order');
+    expect(tx.orderIdempotency.findUnique).not.toHaveBeenCalled();
+    expect(tx.orderIdempotency.create).not.toHaveBeenCalled();
     expect(tx.customerOrder.create).toHaveBeenCalledTimes(1);
+  });
 
-    const data = tx.customerOrder.create.mock.calls[0][0].data;
-    expect(data.note).toBe('Tanpa gula [IDEM:retry_123]');
-    expect(data.status).toBe('CREATED');
+  it('normalizes duplicate SKU quantities consistently', async () => {
+    const first = setup();
+
+    await first.service.createOrder(
+      customerId,
+      {
+        ...dto,
+        items: [
+          { sku: 'KOPI-SUSU', qty: 1 },
+          { sku: 'kopi-susu', qty: 1 },
+        ],
+      },
+      'retry_123',
+    );
+
+    const requestHash =
+      first.tx.orderIdempotency.create.mock.calls[0][0].data.requestHash;
+
+    const second = setup({
+      recorded: { requestHash, order: existingOrder },
+    });
+
+    const result = await second.service.createOrder(
+      customerId,
+      dto,
+      'retry_123',
+    );
+
+    expect(result.order).toBe(existingOrder);
+    expect(second.tx.customerOrder.create).not.toHaveBeenCalled();
   });
 });

@@ -116,11 +116,28 @@ model CustomerOrder {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  customer Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  items    CustomerOrderItem[]
+  customer          Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  items             CustomerOrderItem[]
+  idempotencyRecord OrderIdempotency?
 
   @@index([customerId, createdAt(sort: Desc)])
   @@map("customer_orders")
+}
+
+model OrderIdempotency {
+  id          String   @id @default(uuid()) @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  key         String   @db.VarChar(64)
+  requestHash String   @map("request_hash") @db.VarChar(64)
+  orderId     String   @unique @map("order_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  order    CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, key])
+  @@index([customerId, createdAt])
+  @@map("order_idempotency")
 }
 
 model CustomerOrderItem {
@@ -480,18 +497,19 @@ model WarehouseStaffAssignment {
 }
 
 model Customer {
-  id           String            @id @default(uuid()) @db.Uuid
-  email        String            @unique @db.VarChar(255)
-  phone        String            @unique @db.VarChar(32)
-  fullName     String?           @map("full_name") @db.VarChar(150)
-  passwordHash String            @map("password_hash") @db.VarChar(255)
-  isActive     Boolean           @default(true) @map("is_active")
-  createdAt    DateTime          @default(now()) @map("created_at")
-  updatedAt    DateTime          @updatedAt @map("updated_at")
-  sessions     CustomerSession[]
-  orders       CustomerOrder[]
-  hostedRooms  KuyBarengRoom[]   @relation("KuyBarengHost")
-  roomMembers  KuyBarengMember[]
+  id                 String             @id @default(uuid()) @db.Uuid
+  email              String             @unique @db.VarChar(255)
+  phone              String             @unique @db.VarChar(32)
+  fullName           String?            @map("full_name") @db.VarChar(150)
+  passwordHash       String             @map("password_hash") @db.VarChar(255)
+  isActive           Boolean            @default(true) @map("is_active")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  sessions           CustomerSession[]
+  orders             CustomerOrder[]
+  idempotencyRecords OrderIdempotency[]
+  hostedRooms        KuyBarengRoom[]    @relation("KuyBarengHost")
+  roomMembers        KuyBarengMember[]
 
   @@map("customers")
 }

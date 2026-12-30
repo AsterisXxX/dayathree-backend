@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -36,6 +37,81 @@ export class OrdersService {
     return { couponCode: code, discount };
   }
 
+  private normalizeCheckout(dto: CreateOrderDto) {
+    const quantities = new Map<string, number>();
+
+    for (const item of dto.items) {
+      const sku = item.sku?.trim().toUpperCase();
+      const qty = Number(item.qty);
+
+      if (!sku || !Number.isSafeInteger(qty) || qty <= 0) {
+        throw new BadRequestException('Item pesanan tidak valid');
+      }
+
+      const total = (quantities.get(sku) ?? 0) + qty;
+      if (!Number.isSafeInteger(total)) {
+        throw new BadRequestException('Jumlah item tidak valid');
+      }
+      quantities.set(sku, total);
+    }
+
+    return {
+      channel: dto.channel?.trim().toUpperCase() || 'ANTAR_KUY',
+      pointName: dto.pointName?.trim() || '',
+      pointAddress: dto.pointAddress?.trim() || '',
+      note: dto.note?.trim() || '',
+      couponCode: dto.couponCode?.trim().toUpperCase() || '',
+      items: [...quantities.entries()]
+        .map(([sku, qty]) => ({ sku, qty }))
+        .sort((a, b) => a.sku.localeCompare(b.sku)),
+    };
+  }
+
+  private hashCheckoutRequest(dto: CreateOrderDto): string {
+    return createHash('sha256')
+      .update(JSON.stringify(this.normalizeCheckout(dto)))
+      .digest('hex');
+  }
+
+  private legacyOrderMatches(
+    existing: {
+      channel: string;
+      pointName: string;
+      pointAddress: string;
+      note: string | null;
+      couponCode: string | null;
+      items: Array<{ sku: string; qty: number }>;
+    },
+    dto: CreateOrderDto,
+    key: string,
+  ): boolean {
+    const requested = this.normalizeCheckout(dto);
+    const marker = `[IDEM:${key}]`;
+
+    const storedNote =
+      existing.note === marker
+        ? ''
+        : existing.note?.endsWith(` ${marker}`)
+          ? existing.note.slice(0, -(marker.length + 1))
+          : null;
+
+    if (storedNote === null) return false;
+
+    const stored = this.normalizeCheckout({
+      channel: existing.channel,
+      pointName: existing.pointName,
+      pointAddress: existing.pointAddress,
+      note: storedNote,
+      couponCode: existing.couponCode ?? undefined,
+      items: existing.items.map((item) => ({
+        sku: item.sku,
+        qty: item.qty,
+      })),
+    });
+
+    return JSON.stringify(requested) === JSON.stringify(stored);
+  }
+
   private async acquireIdempotencyLock(
     tx:
       | PrismaService
@@ -61,19 +137,30 @@ export class OrdersService {
     dto: CreateOrderDto,
     idempotencyKey?: string,
   ) {
-    const pointName = dto.pointName?.trim();
-    const pointAddress = dto.pointAddress?.trim();
+    if (!Array.isArray(dto.items) || dto.items.length === 0) {
+      throw new BadRequestException('Minimal satu item pesanan wajib dipilih');
+    }
 
-    if (!pointName) {
+    const normalized = this.normalizeCheckout(dto);
+
+    if (!normalized.pointName) {
       throw new BadRequestException(
         'Titik pengambilan/pengantaran wajib diisi',
       );
     }
-    if (!pointAddress) {
+    if (!normalized.pointAddress) {
       throw new BadRequestException('Alamat lokasi wajib diisi');
     }
-    if (!Array.isArray(dto.items) || dto.items.length === 0) {
+    if (normalized.items.length === 0) {
       throw new BadRequestException('Minimal satu item pesanan wajib dipilih');
+    }
+    if (normalized.note.length > 255) {
+      throw new BadRequestException('Catatan maksimal 255 karakter');
+    }
+    if (normalized.note.includes('[IDEM:')) {
+      throw new BadRequestException(
+        'Catatan tidak boleh mengandung marker idempotency',
+      );
     }
 
     const cleanKey = idempotencyKey?.trim();
@@ -83,31 +170,38 @@ export class OrdersService {
       );
     }
 
-    const orderNote = dto.note?.trim() || '';
-    if (orderNote.includes('[IDEM:')) {
-      throw new BadRequestException(
-        'Catatan tidak boleh mengandung marker idempotency',
-      );
-    }
+    const requestHash = cleanKey ? this.hashCheckoutRequest(dto) : null;
 
-    if (cleanKey) {
-      const marker = `[IDEM:${cleanKey}]`;
-
-      if (orderNote.length + marker.length + (orderNote ? 1 : 0) > 255) {
-        throw new BadRequestException(
-          'Catatan terlalu panjang untuk idempotency key',
+    const order = await this.prisma.$transaction(async (tx) => {
+      if (cleanKey && requestHash) {
+        await this.acquireIdempotencyLock(
+          tx,
+          `order_idem:${customerId}:${cleanKey}`,
         );
-      }
-    }
 
-    const scopedKey = cleanKey ? `order_idem:${customerId}:${cleanKey}` : null;
+        const recorded = await tx.orderIdempotency.findUnique({
+          where: {
+            customerId_key: {
+              customerId,
+              key: cleanKey,
+            },
+          },
+          include: {
+            order: { include: { items: true } },
+          },
+        });
 
-    const runCreate = async (
-      tx: Parameters<Parameters<PrismaService['$transaction']>[0]>[0],
-    ) => {
-      if (scopedKey) {
-        await this.acquireIdempotencyLock(tx, scopedKey);
-        const existing = await tx.customerOrder.findFirst({
+        if (recorded) {
+          if (recorded.requestHash !== requestHash) {
+            throw new ConflictException(
+              'Idempotency key sudah digunakan untuk pesanan berbeda',
+            );
+          }
+          return recorded.order;
+        }
+
+        // Compatibility for orders created before the dedicated table.
+        const legacy = await tx.customerOrder.findFirst({
           where: {
             customerId,
             OR: [
@@ -118,51 +212,14 @@ export class OrdersService {
           orderBy: { createdAt: 'desc' },
           include: { items: true },
         });
-        if (existing) {
-          const requestedItems = new Map<string, number>();
-          for (const item of dto.items) {
-            const sku = item.sku?.trim().toUpperCase();
-            const qty = Number(item.qty);
-            if (!sku || !Number.isInteger(qty) || qty <= 0) {
-              throw new BadRequestException('Item pesanan tidak valid');
-            }
-            requestedItems.set(sku, (requestedItems.get(sku) ?? 0) + qty);
-          }
 
-          const storedItems = new Map<string, number>();
-          for (const item of existing.items) {
-            storedItems.set(
-              item.sku,
-              (storedItems.get(item.sku) ?? 0) + item.qty,
-            );
-          }
-
-          const marker = `[IDEM:${cleanKey}]`;
-          const storedNote =
-            existing.note === marker
-              ? ''
-              : (existing.note?.slice(0, -(marker.length + 1)) ?? '');
-
-          const matches =
-            existing.channel ===
-              (dto.channel?.trim().toUpperCase() || 'ANTAR_KUY') &&
-            existing.pointName === pointName &&
-            existing.pointAddress === pointAddress &&
-            storedNote === (dto.note?.trim() || '') &&
-            (existing.couponCode || '') ===
-              (dto.couponCode?.trim().toUpperCase() || '') &&
-            requestedItems.size === storedItems.size &&
-            [...requestedItems].every(
-              ([sku, qty]) => storedItems.get(sku) === qty,
-            );
-
-          if (!matches) {
+        if (legacy) {
+          if (!this.legacyOrderMatches(legacy, dto, cleanKey)) {
             throw new ConflictException(
               'Idempotency key sudah digunakan untuk pesanan berbeda',
             );
           }
-
-          return existing;
+          return legacy;
         }
       }
 
@@ -175,72 +232,69 @@ export class OrdersService {
         lineTotal: number;
       }> = [];
 
-      for (const entry of dto.items) {
-        const sku = entry.sku?.trim().toUpperCase();
-        const qty = Number(entry.qty);
-        if (!sku || !Number.isInteger(qty) || qty <= 0) {
-          throw new BadRequestException('Item pesanan tidak valid');
-        }
-
+      for (const entry of normalized.items) {
         const product = await tx.product.findFirst({
-          where: { sku, isActive: true },
+          where: { sku: entry.sku, isActive: true },
         });
+
         if (!product) {
           throw new BadRequestException(
-            `Produk ${sku} tidak tersedia atau tidak aktif`,
+            `Produk ${entry.sku} tidak tersedia atau tidak aktif`,
           );
         }
 
-        const lineTotal = product.price * qty;
         resolvedItems.push({
           productId: product.id,
           sku: product.sku,
           name: product.name,
           unitPrice: product.price,
-          qty,
-          lineTotal,
+          qty: entry.qty,
+          lineTotal: product.price * entry.qty,
         });
       }
 
       const subtotal = resolvedItems.reduce(
-        (acc, row) => acc + row.lineTotal,
+        (sum, item) => sum + item.lineTotal,
         0,
       );
+
       const { couponCode, discount } = this.computeDiscount(
         subtotal,
-        dto.couponCode,
+        normalized.couponCode,
       );
-      const totalAmount = Math.max(0, subtotal - discount);
-      const channel = dto.channel?.trim().toUpperCase() || 'ANTAR_KUY';
-      const baseNote = dto.note?.trim() ? dto.note.trim() : null;
-      const persistedNote = cleanKey
-        ? [baseNote, `[IDEM:${cleanKey}]`].filter(Boolean).join(' ')
-        : baseNote;
 
-      return tx.customerOrder.create({
+      const created = await tx.customerOrder.create({
         data: {
           orderNumber: this.generateOrderNumber(),
           customerId,
-          channel,
+          channel: normalized.channel,
           status: 'CREATED',
-          pointName,
-          pointAddress,
-          note: persistedNote,
+          pointName: normalized.pointName,
+          pointAddress: normalized.pointAddress,
+          note: normalized.note || null,
           couponCode,
           subtotal,
           discount,
-          totalAmount,
-          items: {
-            create: resolvedItems,
-          },
+          totalAmount: Math.max(0, subtotal - discount),
+          items: { create: resolvedItems },
         },
-        include: {
-          items: true,
-        },
+        include: { items: true },
       });
-    };
 
-    const order = await this.prisma.$transaction(async (tx) => runCreate(tx));
+      if (cleanKey && requestHash) {
+        await tx.orderIdempotency.create({
+          data: {
+            customerId,
+            key: cleanKey,
+            requestHash,
+            orderId: created.id,
+          },
+        });
+      }
+
+      return created;
+    });
+
     return { order };
   }
 
