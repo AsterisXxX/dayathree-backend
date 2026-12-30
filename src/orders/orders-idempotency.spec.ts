@@ -160,6 +160,42 @@ describe('OrdersService idempotency cleanup', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('accepts a 64-character idempotency key', async () => {
+    const { service, tx } = setup();
+    const key = 'a'.repeat(64);
+
+    await service.createOrder(customerId, dto, key);
+
+    expect(tx.orderIdempotency.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ key }),
+    });
+  });
+
+  it('rejects a 65-character idempotency key before transaction', async () => {
+    const { service, prisma } = setup();
+
+    await expect(
+      service.createOrder(customerId, dto, 'a'.repeat(65)),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('creates independent orders for different idempotency keys', async () => {
+    const { service, tx } = setup();
+
+    await service.createOrder(customerId, dto, 'checkout_a');
+    await service.createOrder(customerId, dto, 'checkout_b');
+
+    expect(tx.customerOrder.create).toHaveBeenCalledTimes(2);
+    expect(tx.orderIdempotency.create).toHaveBeenCalledTimes(2);
+
+    const keys = tx.orderIdempotency.create.mock.calls.map(
+      (call: any) => call[0].data.key,
+    );
+    expect(keys).toEqual(['checkout_a', 'checkout_b']);
+  });
+
   it('accepts a full 255-character customer note', async () => {
     const { service, tx } = setup();
     const note = 'x'.repeat(255);
