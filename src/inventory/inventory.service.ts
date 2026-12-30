@@ -612,17 +612,17 @@ export class InventoryService {
       ) {
         throw new ConflictException('RIDER_ASSIGNMENT_CHANGED');
       }
-      await tx.$executeRawUnsafe(
-        `INSERT INTO "refill_requests"
-          ("id", "kind", "status", "rider_user_id", "pushcart_id", "items", "location")
-         VALUES ($1::uuid, $2, 'PENDING', $3::uuid, $4::uuid, $5::jsonb, $6)`,
-        id,
-        dto.kind,
-        actorUserId,
-        cart.id,
-        JSON.stringify(items),
-        location,
-      );
+      await tx.refillRequest.create({
+        data: {
+          id,
+          kind: dto.kind,
+          status: 'PENDING',
+          riderUserId: actorUserId,
+          pushcartId: cart.id,
+          items,
+          location,
+        },
+      });
     });
     return this.fetchRefillRow(id);
   }
