@@ -4,11 +4,11 @@
 | Metadata | Value |
 |---|---|
 | Last updated | 2026-12-31 |
-| Document version | 1.1.0 |
+| Document version | 1.2.0 |
 | Project phase | Academic backbone development |
 | Environment | Development |
-| Current milestone | DEV-02 - queued for investigation |
-| Current checkpoint | DEV-01 published; tracker reconciliation and QA handover preparation |
+| Current milestone | DEV-03 - next, entry gates pending |
+| Current checkpoint | DEV-02 technical completion verified; publication and administrative closure require evidence reconciliation before DEV-03 |
 | Backend owner | DAYATHREE Backend Development |
 | QA ownership | Separate QA team |
 | Documentation authority | Git repository |
@@ -24,6 +24,96 @@
 ## 1. Continuation Checkpoint
 
 ### 1.1 Current position
+
+DEV-01 Authentication, Session Management and RBAC is
+LOCKED — DEVELOPMENT COMPLETE WITH LIMITATIONS.
+
+DEV-02 Catalog, Cart and Stock Availability has reached
+DEVELOPMENT COMPLETE WITH LIMITATIONS for the implemented scope.
+
+Both milestones have been integrated into backend and frontend main
+through explicitly approved fast-forward integration.
+
+| Repository | Validated integrated source commit |
+|---|---|
+| Backend | 47f7368550d2b3bc09fba8be66af5e2152edce48 |
+| Frontend | 773191fd39fb06ca65dd47fd5f5859eef09bb9c8 |
+
+| Acceptance dimension | Status |
+|---|---|
+| DEV-02 implementation | COMPLETE WITH LIMITATIONS |
+| Backend final automated regression | PASS: 306/306 |
+| Frontend final automated regression | PASS: 434/434 |
+| Main integration | VERIFIED |
+| Tracker v1.2.0 publication | VERIFY EXACT TRACKER ON REMOTE MAIN |
+| QA handover preparation | PENDING FINAL HANDOVER |
+| Independent QA acceptance | NOT RUN |
+| DEV-02 live runtime deployment | NOT PERFORMED |
+| DEV-02 live cross-role E2E | NOT RUN |
+| Production sign-off | NOT GRANTED |
+
+The combined 740/740 result represents final local automated
+regression. It does not represent live runtime or independent
+QA acceptance.
+
+Existing DEV-01 security, session recovery and account isolation
+limitations remain applicable.
+
+### 1.2 Immediate next action
+
+1. Reconcile this document with the actual repository state.
+2. Verify whether the reviewed tracker v1.2.0 is already present
+   on the authoritative remote main branch.
+3. If publication is not verified, resume only the outstanding
+   documentation checkpoint. Obtain the corresponding approval
+   before tracker modification, commit or publication.
+4. If publication is verified, do not repeat candidate generation,
+   tracker patching, commit or publication.
+5. Verify DEV-02 QA handover delivery and administrative closure
+   against accepted operator evidence. Complete only outstanding
+   handover actions.
+6. Once the DEV-02 administrative entry gate is satisfied, begin
+   DEV-03 read-only inventory and FEFO investigation.
+
+The presence of this document in a local working tree does not
+prove remote publication. Remote publication does not prove
+QA handover delivery, independent QA acceptance or deployment.
+
+Publication and handover evidence must be reconciled at the
+next continuation checkpoint. Do not create a new documentation
+commit solely to make this document attest to its own publication.
+
+Use the integrated application source commits recorded
+in Section 5.
+
+A subsequent tracker-only commit may advance the backend
+repository HEAD and change the full Git tree hash while
+preserving all validated application source files.
+
+Verify application source integrity separately from the
+repository commit and full Git tree identity.
+
+Do not repeat completed DEV-01 or DEV-02 implementation
+unless a confirmed regression, changed baseline or outstanding
+issue requires remediation.
+
+Do not treat GitHub main integration as runtime deployment.
+
+### 1.3 Current restrictions
+
+- No unapproved Git commit, push, merge or branch deletion.
+- No unapproved database migration or destructive operation.
+- No unapproved service restart or deployment.
+- No production deployment.
+- No external provider integration during the academic phase.
+- No fabricated PASS results.
+- No credentials or private infrastructure details in this file.
+
+---
+
+### 1.4 Previous continuation record
+
+> **Historical record — DEV-01 to DEV-02 transition.** The following content is retained for traceability. It does not define the current continuation baseline.
 
 DEV-01 Authentication, Session Management and RBAC has reached
 DEVELOPMENT COMPLETE WITH LIMITATIONS for the implemented scope.
@@ -82,18 +172,6 @@ authorized by this checkpoint.
 Do not repeat completed DEV-01 implementation without a
 confirmed regression, changed environment or outstanding issue
 that requires remediation.
-
-### 1.3 Current restrictions
-
-- No unapproved Git commit, push, merge or branch deletion.
-- No unapproved database migration or destructive operation.
-- No unapproved service restart or deployment.
-- No production deployment.
-- No external provider integration during the academic phase.
-- No fabricated PASS results.
-- No credentials or private infrastructure details in this file.
-
----
 
 ## 2. Project Objective and Scope
 
@@ -308,6 +386,56 @@ and backup locations must be obtained from the authorized operator.
 
 ## 5. Repository Baseline
 
+### Current validated source baseline
+
+| Repository | Integrated source commit |
+|---|---|
+| Backend main | 47f7368550d2b3bc09fba8be66af5e2152edce48 |
+| Frontend main | 773191fd39fb06ca65dd47fd5f5859eef09bb9c8 |
+
+Backend continuation branch:
+
+    feat/dev02-catalog-stock-20261231
+
+Frontend continuation branch:
+
+    feat/fe-dev02-catalog-stock-20261231
+
+Backend full Git tree at validated integration commit:
+
+    b3ed0ceed070e3f264f4d45acbc9a75376570f18
+
+Frontend full Git tree at validated integration commit:
+
+    cc4ba1cd1f8bee4f6ae8befd4993ff8e0c0cfac2
+
+Both local and remote main references matched these source commits
+at DEV-02.8F acceptance.
+
+These are validated application source baselines.
+
+The recorded Git tree hashes identify the complete repository
+snapshots at their respective integration commits.
+
+An approved documentation-only commit changes the backend
+commit and full Git tree identity. It does not invalidate the
+application regression evidence if the application source,
+dependencies and other protected files remain unchanged.
+
+For subsequent documentation-only commits, verify the exact
+changed-file scope and accepted application source checksums.
+Do not require the new full Git tree hash to equal the
+historical integration tree hash.
+
+The running backend has not been deployed to the DEV-02 source
+baseline. Historical runtime information below must be reconciled
+before operational use.
+
+> **Historical repository inventory.** Sections 5.1 through 5.4
+> retain the DEV-01-era repository and publication evidence.
+> Their earlier commit and branch values are not the current
+> continuation baseline.
+
 ### 5.1 Backend repository
 
 Repository: AsterisXxX/dayathree-backend
@@ -437,8 +565,8 @@ commit using Git.
 | ID | Milestone | Status | Main dependency |
 |---|---|---|---|
 | DEV-01 | Authentication, Session and RBAC | DEVELOPMENT COMPLETE WITH LIMITATIONS | None |
-| DEV-02 | Catalog, Cart and Stock Availability | NEXT | DEV-01 development checkpoint |
-| DEV-03 | Inventory Transactions and FEFO | QUEUED | DEV-02 |
+| DEV-02 | Catalog, Cart and Stock Availability | DEVELOPMENT COMPLETE WITH LIMITATIONS | DEV-01 development checkpoint |
+| DEV-03 | Inventory Transactions and FEFO | NEXT - ENTRY GATES PENDING | DEV-02 closure |
 | DEV-04 | Customer Order and Idempotency | QUEUED | DEV-02, DEV-03 |
 | DEV-05 | Rider Assignment and Order Lifecycle | QUEUED | DEV-04 |
 | DEV-06 | Cancellation, Timeout and Reservation | QUEUED | DEV-03, DEV-04, DEV-05 |
@@ -471,7 +599,7 @@ not only at DEV-14.
 | DEV-01.7 | Regression and development synchronization | COMPLETE |
 | DEV-01.8 | Backend tracker and controlled publication | COMPLETE |
 | DEV-01.FE | Frontend authentication remediation and publication | COMPLETE WITH LIMITATIONS |
-| DEV-01.FE9 | Consolidated tracker publication and QA handover | IN PROGRESS |
+| DEV-01.FE9 | Consolidated tracker publication and QA handover preparation | DEVELOPMENT DOCUMENTATION PUBLISHED; INDEPENDENT QA PENDING |
 
 ### 6.2 Frontend authentication progress
 
@@ -485,14 +613,37 @@ not only at DEV-14.
 | FE.6 Full automated regression | PASS |
 | FE.7 Technical review | COMPLETE WITH LIMITATIONS |
 | FE.8 Controlled publication | PASS |
-| FE.9 Tracker reconciliation and QA handover | IN PROGRESS |
+| FE.9 Tracker reconciliation and QA handover | DEVELOPMENT DOCUMENTATION PUBLISHED; INDEPENDENT QA PENDING |
 
 Development completion does not close outstanding security
 issues or substitute for independent QA acceptance.
 
+### 6.3 DEV-02 detailed progress
+
+| Checkpoint | Disposition |
+|---|---|
+| DEV-02.1A/B | Source and evidence capture accepted |
+| DEV-02.2 | Contract reconciliation accepted |
+| DEV-02.3 | Baseline and branch preparation accepted |
+| DEV-02.4 | Backend implementation accepted |
+| DEV-02.5 | Frontend implementation accepted |
+| DEV-02.6 | Local regression and synthetic integration accepted |
+| DEV-02.7 | Technical acceptance with documented limitations |
+| DEV-02.8A | Pre-commit review accepted |
+| DEV-02.8B | Structured local commits accepted |
+| DEV-02.8C | Continuation branch publication verified |
+| DEV-02.8D | Fast-forward readiness accepted |
+| DEV-02.8E | Main integration verified |
+| DEV-02.8F | Post-integration verification accepted |
+| DEV-02.9A | Closure record preparation and evidence inspection accepted |
+| DEV-02.9B | Controlled tracker publication; verify accepted publication evidence |
+| DEV-02.9C | QA handover and administrative closure; verify accepted handover evidence |
+
 ---
 
 ## 7. Feature Coverage
+
+> **Coverage reconciliation:** The role-based tables below retain the earlier backbone inventory. For DEV-02 catalog, cart, checkout, history and reorder features, Section 7.6 provides the current implementation disposition. Earlier dummy or missing classifications for those specific features are superseded by Section 7.6. Unrelated role coverage remains unchanged.
 
 This section records the reviewed implementation baseline.
 
@@ -607,6 +758,42 @@ end-to-end acceptance or complete security isolation.
 | Room timeout | LOCAL | Server authority |
 | External payment | DEFERRED | Payment provider |
 
+### 7.6 DEV-02 authoritative feature coverage
+
+- Replace transactional dummy catalog data with
+  authoritative backend product information.
+- Expose stock availability from eligible pushcarts.
+- Validate mixed-product pushcart feasibility.
+- Reconcile cart identity, quantity, stock and price.
+- Prevent checkout using stale or invalid catalog data.
+- Preserve atomic order idempotency compatibility.
+- Validate structured historical items before reorder.
+- Disable unsupported dummy split-bill checkout.
+
+| Component | Implementation status |
+|---|---|
+| Authoritative catalog API | IMPLEMENTED |
+| WIB date and expiry policy | IMPLEMENTED |
+| Eligible pushcart stock aggregation | IMPLEMENTED |
+| Mixed-product feasibility endpoint | IMPLEMENTED |
+| Strict frontend catalog parser | IMPLEMENTED |
+| Shared catalog state and freshness | IMPLEMENTED |
+| Home and Menu catalog presentation | IMPLEMENTED |
+| Stable cart identity | IMPLEMENTED |
+| Cart stock and price reconciliation | IMPLEMENTED |
+| Checkout preflight | IMPLEMENTED |
+| Immutable prepared order payload | IMPLEMENTED |
+| UUID/SKU enforcement | IMPLEMENTED |
+| Idempotency compatibility | IMPLEMENTED |
+| Structured order history | IMPLEMENTED |
+| Validated reorder | IMPLEMENTED |
+| Unsupported split-bill checkout | DISABLED |
+| Actual rider operational eligibility | PARTIAL |
+| Real gerobak assignment lifecycle | PARTIAL |
+| Transactional stock reservation | DEFERRED |
+
+Implementation status is distinct from test status.
+
 ---
 
 ## 8. API and Data Model Reference
@@ -633,6 +820,8 @@ Staff and Customer sessions are separate security domains.
 A token from one domain must not authorize the other domain.
 
 ### 8.2 Catalog and Orders
+
+> Historical pre-DEV-02 API inventory. For the current catalog response, eligibility endpoint and checkout identity contract, Section 8.7 is authoritative. Other API contracts remain subject to their respective milestone reviews.
 
 | Method | Endpoint |
 |---|---|
@@ -774,6 +963,67 @@ with a prepared transfer pending subsequent dispatch.
 
 Do not collapse these independent state machines
 into one frontend-only status.
+
+### 8.7 DEV-02 CAT-V1 API contract
+
+#### GET /api/v1/menu
+
+Response envelope:
+
+- snapshotAt: UTC ISO-8601 timestamp.
+- businessDate: Asia/Jakarta YYYY-MM-DD.
+- availabilityScope: ELIGIBLE_PUSHCARTS.
+- items: active authoritative product records.
+
+Each product contains:
+
+- id
+- sku
+- name
+- category
+- price
+- baseUnit
+- isActive
+- availableQuantity
+- isAvailable
+
+Active zero-stock products remain visible and disabled.
+
+Availability is advisory and does not reserve stock.
+
+#### POST /api/v1/menu/eligible-pushcarts
+
+Request:
+
+    {"items":[{"sku":"PRODUCT-SKU","qty":1}]}
+
+Response:
+
+    {
+      "snapshotAt":"<UTC timestamp>",
+      "eligiblePushcarts":[
+        {"id":"<pushcart UUID>","code":"<code>"}
+      ]
+    }
+
+The operation performs read-only eligibility evaluation.
+It does not create orders, assignments, reservations,
+stock movements or payment records.
+
+Aggregate catalog availability does not guarantee
+that a single pushcart can fulfill mixed demand.
+
+#### Customer order compatibility
+
+Prepared frontend checkout submits productId, sku
+and qty. Legacy SKU-only clients remain compatible.
+
+The backend validates authoritative identity and price.
+Existing request hashing and replay semantics are
+preserved.
+
+Historical replay with supplied UUID fails closed
+when stored identity is missing or inconsistent.
 
 ---
 
@@ -1059,6 +1309,223 @@ Tracker preparation evidence FE.9A:
 Evidence files remain under operator control.
 Do not publish private evidence locations or credentials.
 
+### 9.13 DEV-02 final regression
+
+Evidence references in this tracker use portable checkpoint
+identifiers rather than operator-specific filesystem locations.
+
+The operator retains the mapping from each identifier to its
+original evidence directory and integrity manifest.
+
+An evidence identifier is not a public download link and does
+not establish that the underlying evidence has been uploaded.
+Historical evidence identifiers remain valid.
+
+#### Backend
+
+- Jest suites: 29/29 passed.
+- Jest tests: 306/306 passed.
+- Failed tests: 0.
+- Pending tests: 0.
+- Production TypeScript compilation: PASS.
+- Full test TypeScript compilation: known limitation.
+- Six pre-existing inventory test diagnostics remain.
+- Local isolated test execution.
+- No live database write or runtime deployment.
+
+Evidence directory:
+
+    DEV02.7A3-BE-20261231-171321
+
+#### Frontend
+
+- Flutter tests: 434/434 passed.
+- Analyzer errors: 0.
+- Analyzer warnings: 0.
+- Analyzer informational findings: 155.
+- Synthetic widget and mocked HTTP evidence.
+- No dependency installation or lockfile modification.
+
+Frontend evidence directory family:
+
+    DAYATHREE-DEV02.7B4-FE-*
+
+#### Combined regression
+
+740/740 final automated tests passed across both
+repositories.
+
+Earlier targeted and temporary contract tests are
+not added to this final regression count.
+
+Cross-stack synthetic contract validation:
+
+- Backend fixture generation: 11/11 tests passed.
+- Frontend fixture consumption: 16/16 tests passed.
+
+These are synthetic contract checks, not live E2E.
+
+### 9.14 DEV-02 controlled publication and main integration
+
+#### Backend
+
+Repository: AsterisXxX/dayathree-backend
+
+Continuation branch:
+
+    feat/dev02-catalog-stock-20261231
+
+Previous main:
+
+    af7340168646131d3c486a2463886e6aa7491a46
+
+Integrated main:
+
+    47f7368550d2b3bc09fba8be66af5e2152edce48
+
+Full Git tree at validated integration commit:
+
+    b3ed0ceed070e3f264f4d45acbc9a75376570f18
+
+DEV-02 commit scope: 10 files.
+
+Cumulative DEV-01 and DEV-02 integration:
+
+- 3 incoming commits.
+- 20 changed files.
+- 4783 insertions.
+- 44 deletions.
+
+Integration evidence:
+
+    DEV02.8EF-BE-20261231-173223
+
+#### Frontend
+
+Repository: Revaldo-udean/Kopi_kuy
+
+Continuation branch:
+
+    feat/fe-dev02-catalog-stock-20261231
+
+Previous main:
+
+    64c9b57550f018dffae2010ccb5f7a5a87931a48
+
+Integrated main:
+
+    773191fd39fb06ca65dd47fd5f5859eef09bb9c8
+
+Full Git tree at validated integration commit:
+
+    cc4ba1cd1f8bee4f6ae8befd4993ff8e0c0cfac2
+
+DEV-02 commit scope: 31 files.
+
+Cumulative DEV-01 and DEV-02 integration:
+
+- 2 incoming commits.
+- 54 changed files.
+- 11273 insertions.
+- 1134 deletions.
+
+Integration reconciliation evidence:
+
+    DAYATHREE-DEV02.8EF-R1-FE-20261231_173412
+
+#### Integration disposition
+
+Both local and remote main refs were verified against
+the approved commit SHAs.
+
+No force push, squash, rebase, branch deletion or
+new merge commit was performed.
+
+The frontend origin/HEAD resolved SHA changed
+consistently with its symbolic origin/main target.
+
+Unexpected ref changes: 0.
+
+Protected source, dependency files, continuation
+branches and unrelated working-tree files were
+preserved.
+
+GitHub CI execution: NONE REPORTED.
+
+No GitHub CI PASS claim is made.
+
+### 9.15 DEV-02 consolidated acceptance matrix
+
+All PASS classifications below refer to accepted
+local automated or synthetic contract evidence.
+They do not represent independent QA or live E2E.
+
+| ID | Acceptance objective | Test disposition |
+|---|---|---|
+| CAT-T01 | Active and inactive product filtering | PASS |
+| CAT-T02 | Empty catalog handling | PASS |
+| CAT-T03 | Warehouse stock exclusion | PASS |
+| CAT-T04 | Rider and pushcart assignment eligibility | PASS |
+| CAT-T05 | Quarantine and unavailable bucket exclusion | PASS |
+| CAT-T06 | Inclusive expiry and WIB business date | PASS |
+| CAT-T07 | Held quantity deduction | PASS |
+| CAT-T08 | Multi-batch aggregation and assignment ambiguity | PASS |
+| CAT-T09 | Invalid balance rejection | PASS |
+| CAT-T10 | Sold-out visibility and disabled ordering | PASS |
+| CAT-T11 | Mixed-product pushcart feasibility | PASS |
+| CAT-T12 | Authoritative price refresh and reconfirmation | PASS |
+| CAT-T13 | Removed products and reduced stock handling | PASS |
+| CAT-T14 | Stable cart product identity | PASS |
+| CAT-T15 | Structured history and validated reorder | PASS |
+| CAT-T16 | Malformed response and network failure handling | PASS |
+| CAT-T17 | Refresh race and catalog UI state handling | PASS |
+| CAT-T18 | Account switch and session isolation | PASS WITH LIMITATIONS |
+| CAT-T19 | Idempotency and unchanged-demand retry | PASS WITH LIMITATIONS |
+| CAT-T20 | UUID/SKU conflict rejection | PARTIAL |
+| CAT-T21 | Staff inventory regression | PASS |
+| CAT-T22 | Transactional stock reservation race | DEFERRED |
+
+Consolidated count:
+
+- PASS, including qualified PASS: 20.
+- PARTIAL: 1.
+- DEFERRED: 1.
+
+CAT-T20 backend identity enforcement is implemented
+and locally tested. Dedicated negative frontend HTTP
+payload coverage remains incomplete.
+
+CAT-T22 is assigned to DEV-04 and DEV-06.
+
+### 9.16 DEV-02 evidence reconciliation
+
+The DEV-02.9A backend inspection reverified the final
+306-test Jest result, source checksums and accepted main
+integration evidence.
+
+Backend evidence:
+
+    DEV02.9A-BE-20261231-173642
+
+Original tracker SHA-256:
+
+    881b6258bf11ed39db2e5b877172f28b7360e46d000ae8fed7331631aafdf491
+
+Proposed closure record SHA-256:
+
+    21f6fe5a8d24537920c62b526e71e88496aa36919d6cebe346e9df23bcde74c6
+
+Exact frontend final regression evidence:
+
+    DAYATHREE-DEV02.7B4-FE-20261231_171347
+
+Frontend evidence was accepted during the corresponding
+Windows checkpoints. It was not independently reread from
+the backend WSL machine during DEV-02.9A.
+
+No additional automated test execution was performed
+during documentation reconciliation.
+
 ---
 
 ## 10. Known Issues and Outstanding Work
@@ -1079,8 +1546,8 @@ Do not publish private evidence locations or credentials.
 | BE-TYPE-001 | Refill DTO test fixture mismatch | OPEN | DEV-07 |
 | BE-TYPE-002 | Refill settlement mock type mismatch | OPEN | DEV-07 |
 | BE-TYPE-003 | Nullable refill recovery result | OPEN | DEV-07 |
-| CAT-001 | Catalog lacks authoritative stock | OPEN | DEV-02 |
-| CAT-002 | Frontend static stock and prices | OPEN | DEV-02 |
+| CAT-001 | Catalog lacks authoritative stock | REMEDIATED WITH LIMITATIONS - LOCAL VALIDATION | DEV-02; runtime QA pending |
+| CAT-002 | Frontend static stock and prices | REMEDIATED WITH LIMITATIONS - LOCAL VALIDATION | DEV-02; runtime QA pending |
 | INV-001 | Inventory read scope requires review | OPEN | DEV-03 |
 | INV-002 | FEFO and reservation regression | OPEN | DEV-03 |
 | INV-003 | Transfer discrepancy resolution API | OPEN | DEV-07 |
@@ -1158,6 +1625,29 @@ Do not suppress them with blanket type casts or disabled checks.
 
 Production source typechecking currently passes.
 
+### 10.2 DEV-02 remaining limitations
+
+| ID | Limitation | Follow-up |
+|---|---|---|
+| LIM-01 | Six existing inventory test TypeScript diagnostics | DEV-03 review |
+| LIM-02 | Negative frontend identity HTTP coverage incomplete | Subsequent regression |
+| LIM-03 | Stock snapshots do not reserve inventory | DEV-04/06 |
+| LIM-04 | Rider operational and attendance eligibility incomplete | DEV-05/10 |
+| LIM-05 | Actual gerobak selection and assignment incomplete | DEV-05 |
+| LIM-06 | Same-token session reset edge case not fully covered | DEV-14/15 |
+| LIM-07 | Direct mutable cart fields may bypass listener notification | DEV-04/14 |
+| LIM-08 | Eligibility timestamp ordering and WIB boundary edge cases | DEV-04/14 |
+| LIM-09 | Direct split-bill disabled-action widget coverage incomplete | DEV-12/15 |
+| LIM-10 | Existing payment presentation is not provider-backed | Deferred provider integration |
+| LIM-11 | Independent QA outstanding | QA team |
+| LIM-12 | Live runtime deployment not performed | Separate approval |
+| LIM-13 | Live cross-role E2E not executed | Runtime readiness and QA |
+| LIM-14 | External deployment automation not fully verified | Deployment readiness |
+| LIM-15 | Inclusive expiry policy not client-confirmed | Business policy confirmation |
+
+Existing DEV-01 limitations remain applicable unless
+explicitly superseded by accepted evidence.
+
 ---
 
 ## 11. Technical Debt Register
@@ -1211,6 +1701,53 @@ required by the SOW.
 Security-related debt is not waived by academic milestone
 completion. Outstanding security issues require remediation
 and acceptance before production sign-off.
+
+### 11.2 DEV-02 deferred integration scope
+
+The academic backbone release does not depend on
+completion of external provider integrations.
+
+Deferred items include:
+
+- Payment gateway, QRIS and provider-backed refunds.
+- Maps and GPS provider integration.
+- Staff SSO.
+- Email ownership verification.
+- Phone ownership verification.
+- External notification delivery.
+- Automated external password recovery.
+- Dynamic minimum order policy.
+- Rider simulation.
+
+These items remain outstanding scope or technical
+debt. They are not represented as implemented,
+contractually waived or client-approved exclusions.
+
+Internal business logic, authorization, inventory
+consistency and cross-role synchronization remain
+in development scope.
+
+### 11.3 DEV-02 remaining internal technical debt
+
+| Debt ID | Outstanding item | Target |
+|---|---|---|
+| CAT-DEBT-01 | Negative frontend identity HTTP coverage | Subsequent regression |
+| CAT-DEBT-02 | Same-token session reset coverage | DEV-14/15 |
+| CAT-DEBT-03 | Direct mutable cart fields and listener coverage | DEV-04/14 |
+| CAT-DEBT-04 | Eligibility timestamp ordering and WIB boundary coverage | DEV-04/14 |
+| CAT-DEBT-05 | Direct disabled split-bill widget coverage | DEV-12/15 |
+| CAT-DEBT-06 | Transactional stock reservation and race coverage | DEV-04/06 |
+| CAT-DEBT-07 | Rider operational eligibility and real assignment | DEV-05/10 |
+| CAT-DEBT-08 | Inclusive expiry policy client confirmation | Business policy review |
+
+The six existing inventory test TypeScript diagnostics remain
+outstanding. Their remediation must be assigned after DEV-03
+and DEV-07 scope review.
+
+See Section 10.2 for the complete DEV-02 limitations register.
+
+No technical debt item is closed merely because its target
+milestone has been assigned.
 
 ---
 
@@ -1343,6 +1880,88 @@ Kuy Bareng -> Collective order -> Rider:
 
 These are acceptance targets, not completed workflows.
 
+### 12.3 DEV-02 independent QA handover
+
+Handover baseline:
+
+- Backend source commit: 47f7368550d2b3bc09fba8be66af5e2152edce48
+- Frontend source commit: 773191fd39fb06ca65dd47fd5f5859eef09bb9c8
+
+QA must record the exact frontend build, backend
+runtime version, API base URL and test environment.
+
+Do not assume that GitHub main integration updates
+the running API service.
+
+A matching backend runtime and isolated synthetic
+test data are required for functional QA.
+
+#### Recommended DEV-02 functional scenarios
+
+| QA scenario | Expected behavior |
+|---|---|
+| Active catalog | Authoritative products and prices appear |
+| Sold-out product | Visible but unavailable for ordering |
+| Empty catalog | Explicit empty state; no dummy transaction fallback |
+| Network failure | Error or stale state; checkout disabled |
+| Catalog refresh | Updated stock and price are reflected |
+| Stock reduction | Invalid cart quantity blocks checkout |
+| Product removal | Existing line is flagged and removable |
+| Price change | Updated price requires reconfirmation |
+| Mixed-product demand | Checkout blocked when no single eligible cart exists |
+| Reorder | Current identity, stock and price validated |
+| Reorder unavailable item | Existing cart preserved; reorder blocked |
+| Repeated checkout | Idempotency behavior preserved |
+| Account switch | Previous account catalog/cart state isolated |
+| Split-bill payment | Unsupported dummy checkout disabled |
+| Staff inventory regression | Existing authorized inventory flows preserved |
+
+QA must record PASS, FAIL, BLOCKED or NOT RUN
+separately from developer implementation status.
+
+Record expected behavior, actual behavior,
+reproduction steps, environment and evidence.
+
+Do not replace existing QA results without retesting.
+
+#### Existing inventory QA sheet
+
+Existing QA records remain historical observations.
+
+The previously reported refill, transfer, held stock,
+correction, cross-role authorization and synchronization
+issues require targeted retesting during their assigned
+milestones.
+
+DEV-02 closure does not imply that all 40 existing
+inventory QA cases have passed.
+
+### 12.4 Existing inventory QA backlog routing
+
+Historical inventory QA results must remain unchanged
+until the corresponding scenarios are independently retested.
+
+Proposed routing for targeted review:
+
+| QA area | Milestone |
+|---|---|
+| Authentication and UI authorization | DEV-01 follow-up |
+| Inventory balances and transaction invariants | DEV-03 |
+| Refill, transfer and tomorrow stock | DEV-07 |
+| Master correction and cross-role authorization | DEV-11 |
+| Offline, API configuration and synchronization | DEV-14 |
+| Complete acceptance regression | DEV-15 |
+
+This routing is not a replacement for the original QA case
+identifiers, expected results or observed failures.
+
+DEV-02 completion does not establish a PASS result for the
+existing inventory QA backlog.
+
+Independent QA can proceed in parallel with backbone
+development, subject to matching runtime and synthetic
+test-data readiness.
+
 ---
 
 ## 13. Business Integrity Requirements
@@ -1437,9 +2056,112 @@ Decisions must not be silently reversed by a replacement agent.
 
 New decisions should be appended with rationale and approval context.
 
+### 14.1 DEV-02 approved catalog decisions
+
+| ID | Decision |
+|---|---|
+| DEC-CAT-01 | Extend GET /menu with authoritative availability and snapshot metadata. |
+| DEC-CAT-02 | Apply Asia/Jakarta business dates and inclusive batch expiry. Null expiry is non-expiring. |
+| DEC-CAT-03 | Use product UUID as canonical identity and SKU for backward compatibility. |
+| DEC-CAT-04 | Add read-only POST /menu/eligible-pushcarts for mixed-product feasibility. |
+| DEC-CAT-05 | Fail closed on invalid, unavailable or stale catalog state. |
+| DEC-CAT-06 | Reconcile cart metadata without silently removing invalid demand. |
+| DEC-CAT-07 | Disable dummy split-bill checkout until DEV-12. |
+| DEC-CAT-08 | Validate pushcart, assignment, rider, balance, bucket and expiry eligibility. |
+| DEC-CAT-09 | Preserve existing schema; no migration required for DEV-02. |
+| DEC-CAT-10 | Create isolated backend and frontend continuation branches. |
+| DEC-CAT-11 | Preserve legacy SKU-only checkout compatibility. |
+| DEC-CAT-12 | Validate supplied UUID against the authoritative SKU. |
+| DEC-CAT-13 | Preserve the existing idempotency request hash algorithm. |
+| DEC-CAT-14 | Validate replay identity against historical order items. |
+| DEC-CAT-15 | Submit immutable prepared UUID/SKU/quantity payloads. |
+| DEC-CAT-16 | Preserve idempotency keys during same-demand reorder. |
+| DEC-CAT-17 | Permit removal of exact stored invalid cart lines. |
+| DEC-CAT-18 | Reject demand mutation during asynchronous checkout preflight. |
+
+The inclusive expiry rule is an approved academic
+implementation policy. Client confirmation remains
+outstanding.
+
 ---
 
-## 15. Next Milestone — DEV-02
+## 15. Next Milestone — DEV-03
+
+### 15.1 Entry gates
+
+Required before DEV-03 implementation:
+
+1. DEV-02 closure record reviewed and approved.
+2. Central tracker reconciled and published.
+3. Backend and frontend baseline commits recorded.
+4. Existing continuation branches and evidence preserved.
+5. DEV-03 scope and acceptance criteria approved.
+6. Read-only inventory and FEFO contract review.
+7. Exact continuation branch approval.
+8. No unresolved source integrity regression.
+
+Independent QA may proceed in parallel and does not
+block DEV-03 development unless a critical dependency
+or integrity failure is identified.
+
+### 15.2 Development objectives
+
+DEV-03 — Inventory Transactions and FEFO.
+
+Proposed objectives:
+
+- Reconcile inventory transaction invariants.
+- Validate quantityOnHand and quantityHeld semantics.
+- Prevent invalid negative or over-held balances.
+- Review stock movement and ledger consistency.
+- Implement or correct deterministic FEFO allocation.
+- Align expiry handling with the approved WIB policy.
+- Validate authorized stock mutation paths.
+- Review concurrent inventory transaction behavior.
+- Synchronize frontend inventory presentation with
+  authoritative backend state.
+- Address confirmed inventory regression failures
+  within the approved DEV-03 scope.
+
+The six known inventory TypeScript diagnostics must
+be reviewed against DEV-03 scope before remediation.
+
+Do not prematurely implement DEV-04 order lifecycle,
+DEV-06 reservation lifecycle or DEV-07 refill features.
+
+### 15.3 Proposed checkpoint sequence
+
+| Checkpoint | Objective |
+|---|---|
+| DEV-03.1A/B | Read-only backend and frontend inventory baseline |
+| DEV-03.2 | Inventory transaction and FEFO contract reconciliation |
+| DEV-03.3 | Confirmed gap reproduction and branch preparation |
+| DEV-03.4 | Backend implementation |
+| DEV-03.5 | Frontend synchronization |
+| DEV-03.6 | Local regression and cross-stack contract validation |
+| DEV-03.7 | Technical acceptance |
+| DEV-03.8 | Controlled commit and publication |
+| DEV-03.9 | Tracker reconciliation and QA handover |
+
+This checkpoint breakdown is proposed and requires
+review before DEV-03 implementation.
+
+### 15.4 Scope and operating boundary
+
+This tracker does not itself authorize DEV-03 implementation.
+
+Begin with read-only source and contract reconciliation.
+
+Do not prematurely implement DEV-04 order lifecycle,
+DEV-06 reservation lifecycle or DEV-07 refill lifecycle.
+
+Review backend and frontend in parallel. Execute one checkpoint
+at a time and obtain explicit approval before source mutation,
+branch creation, database actions or publication.
+
+### 15.5 Historical DEV-02 entry plan
+
+> **Historical record — superseded DEV-02 entry plan.** The following content is retained for traceability. It does not define the current continuation baseline.
 
 ### Entry checkpoint
 
@@ -1508,6 +2230,8 @@ their respective subsequent milestones.
 
 ## 16. Agent Handover Instructions
 
+> **Current continuation override:** Begin at DEV-03 only after DEV-02 documentation publication and handover closure. Sections 1, 5, 6 and 15 define the current continuation state. Preserve the operating instructions below; any older DEV-02 entry reference is historical.
+
 A replacement developer or AI agent must:
 
 1. Read this document completely.
@@ -1538,6 +2262,23 @@ and approved runtime commands.
 
 This document intentionally excludes credentials,
 private infrastructure details and customer records.
+
+### 16.1 DEV-03 continuation safeguards
+
+- Work on backend and frontend in parallel.
+- Execute one checkpoint at a time.
+- Preserve unrelated files and existing evidence.
+- Do not repeat accepted tests without a baseline change
+  or a specific unresolved regression.
+- Do not install dependencies without approval.
+- Do not perform live database writes, migrations,
+  deployment or restart without approval.
+- Do not commit, push, merge or change branches without
+  the corresponding explicit approval.
+- Maintain structured commit messages.
+- Keep the GitHub tracker as the development source
+  of truth.
+- Do not claim unverified PASS results.
 
 ---
 
@@ -1749,6 +2490,101 @@ Current state:
     Independent QA acceptance: NOT RUN
     Production sign-off: NOT GRANTED
     Next development milestone: DEV-02
+
+---
+
+### 2026-12-31 — DEV-02 catalog contract and implementation
+
+- Accepted backend and frontend baseline evidence.
+- Approved DEC-CAT-01 through DEC-CAT-18.
+- Implemented authoritative catalog and pushcart eligibility.
+- Implemented shared catalog state, cart reconciliation,
+  checkout preflight and structured reorder.
+- Preserved legacy SKU-only order compatibility and existing
+  idempotency request hashing.
+- Disabled unsupported dummy split-bill checkout.
+- Preserved deferred external provider boundaries.
+
+### 2026-12-31 — DEV-02 final technical acceptance
+
+- Backend final regression: 29 suites, 306/306 tests.
+- Frontend final regression: 434/434 tests.
+- Combined final automated regression: 740/740.
+- Acceptance matrix: 18 PASS, 2 qualified PASS,
+  1 PARTIAL and 1 DEFERRED.
+- Six pre-existing inventory test TypeScript diagnostics remain.
+- Independent QA and live cross-role E2E remain outstanding.
+
+### 2026-12-31 — DEV-02 controlled publication
+
+- Committed 10 backend files and 31 frontend files.
+- Published both approved continuation branches.
+- Verified exact remote commit SHAs.
+- Completed explicitly approved fast-forward integration.
+
+Integrated source commits:
+
+    Backend: 47f7368550d2b3bc09fba8be66af5e2152edce48
+    Frontend: 773191fd39fb06ca65dd47fd5f5859eef09bb9c8
+
+- Preserved continuation branches and active worktrees.
+- No force push, squash, rebase or branch deletion.
+- No new merge commit.
+- No runtime deployment, migration or restart.
+
+### 2026-12-31 — DEV-02 frontend ref reconciliation
+
+The initial frontend post-integration guard reported
+UNAPPROVED_LOCAL_REF_CHANGE after successful main integration.
+
+Read-only reconciliation established that origin/HEAD
+resolved to the newly advanced origin/main commit.
+
+Unexpected ref changes: 0.
+
+Source, validated tree, protected files, unrelated node_modules
+and continuation branches were preserved.
+
+### 2026-12-31 — DEV-02 consolidated tracker reconciliation
+
+- Completed DEV-02.9A read-only tracker inspection.
+- Verified backend regression and integration evidence.
+- Prepared the DEV-02 closure record.
+- Reconciled tracker v1.2.0 candidate.
+- Preserved historical DEV-01 evidence and operating rules.
+- Prepared DEV-03 entry gates and independent QA scope.
+
+Current disposition at candidate preparation:
+
+    DEV-01: LOCKED - DEVELOPMENT COMPLETE WITH LIMITATIONS
+    DEV-02: DEVELOPMENT COMPLETE WITH LIMITATIONS
+    DEV-02 main integration: VERIFIED
+    DEV-02 tracker publication: PENDING
+    DEV-02 administrative closure: PENDING
+    Independent QA: NOT RUN
+    DEV-02 live runtime deployment: NOT PERFORMED
+    DEV-02 live cross-role E2E: NOT RUN
+    Production sign-off: NOT GRANTED
+    Next milestone: DEV-03
+
+---
+
+### 2026-12-31 — DEV-02 tracker candidate refinement
+
+- DEV-02.9B1 external candidate generation passed.
+- Original tracker and previous candidate checksums verified.
+- Preserved all 18 main sections.
+- Reconciled publication-aware continuation instructions.
+- Recorded DEV-02.9A as accepted.
+- Converted local evidence paths to portable identifiers.
+- Distinguished application source integrity from full Git
+  tree identity.
+
+The refinement is documentation-only. It does not establish
+tracker publication, QA handover delivery, independent QA
+acceptance or runtime deployment.
+
+Publication and handover must be verified separately.
 
 ---
 
