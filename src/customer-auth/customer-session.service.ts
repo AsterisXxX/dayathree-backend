@@ -1,4 +1,5 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -13,8 +14,11 @@ export class CustomerSessionService {
     return createHash('sha256').update(token).digest('hex');
   }
 
-  async create(customerId: string) {
-    const customer = await this.prisma.customer.findUnique({
+  async create(
+    customerId: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const customer = await db.customer.findUnique({
       where: { id: customerId },
       select: { isActive: true },
     });
@@ -26,7 +30,7 @@ export class CustomerSessionService {
     const token = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
 
-    await this.prisma.customerSession.create({
+    await db.customerSession.create({
       data: {
         customerId,
         tokenHash: this.hashToken(token),

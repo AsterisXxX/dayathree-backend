@@ -44,31 +44,33 @@ export class CustomerAuthService {
     const passwordHash = await this.passwords.hash(input.password);
 
     try {
-      const customer = await this.prisma.customer.create({
-        data: {
-          email,
-          phone,
-          fullName,
-          passwordHash,
-        },
-        select: {
-          id: true,
-          email: true,
-          phone: true,
-          fullName: true,
-        },
+      return await this.prisma.$transaction(async (tx) => {
+        const customer = await tx.customer.create({
+          data: {
+            email,
+            phone,
+            fullName,
+            passwordHash,
+          },
+          select: {
+            id: true,
+            email: true,
+            phone: true,
+            fullName: true,
+          },
+        });
+
+        const session = await this.sessions.create(customer.id, tx);
+
+        return {
+          customer: {
+            ...customer,
+            role: 'CUSTOMER' as const,
+          },
+          token: session.token,
+          expiresAt: session.expiresAt,
+        };
       });
-
-      const session = await this.sessions.create(customer.id);
-
-      return {
-        customer: {
-          ...customer,
-          role: 'CUSTOMER' as const,
-        },
-        token: session.token,
-        expiresAt: session.expiresAt,
-      };
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
