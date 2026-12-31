@@ -5,15 +5,17 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
+  ValidateIf,
   MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
 
 export class CreateOrderItemDto {
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
-  @MaxLength(100)
+  @Matches(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/)
   productId?: string;
 
   @IsOptional()

@@ -37,6 +37,69 @@ export class OrdersService {
     return { couponCode: code, discount };
   }
 
+  private requestedProductIdentities(
+    dto: CreateOrderDto,
+  ): Map<string, string> {
+    const identities = new Map<string, string>();
+    const skusById = new Map<string, string>();
+
+    for (const item of dto.items) {
+      if (item.productId === undefined) continue;
+
+      const sku = item.sku?.trim().toUpperCase();
+      const id = item.productId;
+
+      if (
+        !sku ||
+        typeof id !== 'string' ||
+        !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(id)
+      ) {
+        throw new BadRequestException('Identitas produk tidak valid');
+      }
+
+      const normalizedId = id.toLowerCase();
+      const previousId = identities.get(sku);
+      const previousSku = skusById.get(normalizedId);
+
+      if (
+        (previousId !== undefined && previousId !== normalizedId) ||
+        (previousSku !== undefined && previousSku !== sku)
+      ) {
+        throw new BadRequestException('Identitas produk bertentangan');
+      }
+
+      identities.set(sku, normalizedId);
+      skusById.set(normalizedId, sku);
+    }
+
+    return identities;
+  }
+
+  private assertReplayProductIdentities(
+    requested: ReadonlyMap<string, string>,
+    stored: ReadonlyArray<{
+      sku: string;
+      productId?: string | null;
+    }>,
+  ): void {
+    for (const [sku, id] of requested) {
+      const matches = stored.filter(
+        (item) => item.sku.trim().toUpperCase() === sku,
+      );
+
+      if (
+        matches.length === 0 ||
+        matches.some(
+          (item) => item.productId?.toLowerCase() !== id,
+        )
+      ) {
+        throw new ConflictException(
+          'Identitas produk tidak sesuai dengan pesanan sebelumnya',
+        );
+      }
+    }
+  }
+
   private normalizeCheckout(dto: CreateOrderDto) {
     const quantities = new Map<string, number>();
 
@@ -142,6 +205,7 @@ export class OrdersService {
     }
 
     const normalized = this.normalizeCheckout(dto);
+    const requestedIdentities = this.requestedProductIdentities(dto);
 
     if (!normalized.pointName) {
       throw new BadRequestException(
@@ -197,6 +261,10 @@ export class OrdersService {
               'Idempotency key sudah digunakan untuk pesanan berbeda',
             );
           }
+          this.assertReplayProductIdentities(
+            requestedIdentities,
+            recorded.order.items,
+          );
           return recorded.order;
         }
 
@@ -219,6 +287,10 @@ export class OrdersService {
               'Idempotency key sudah digunakan untuk pesanan berbeda',
             );
           }
+          this.assertReplayProductIdentities(
+            requestedIdentities,
+            legacy.items,
+          );
           return legacy;
         }
       }
@@ -240,6 +312,17 @@ export class OrdersService {
         if (!product) {
           throw new BadRequestException(
             `Produk ${entry.sku} tidak tersedia atau tidak aktif`,
+          );
+        }
+
+        const requestedId = requestedIdentities.get(entry.sku);
+
+        if (
+          requestedId !== undefined &&
+          product.id.toLowerCase() !== requestedId
+        ) {
+          throw new BadRequestException(
+            'Identitas produk tidak sesuai dengan SKU',
           );
         }
 
